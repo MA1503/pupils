@@ -1,5 +1,6 @@
 // src/lib/ids.ts
 import { ulid } from 'ulid';
+import { todayISO } from './date';
 
 /** Extrahiert den ULID-Teil aus einer prefixed ID */
 export function ulidOf(prefixedId: string): string {
@@ -32,5 +33,5 @@ export function now(): string {
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayISO(); // lokal, nicht UTC — sonst bekommen Einträge zwischen 0 und 2 Uhr das Datum von gestern
 }

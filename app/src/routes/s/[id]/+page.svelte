@@ -6,7 +6,7 @@
     listSongs, createSong, updateSong, archiveSong,
     listEntries, createEntry, updateEntry, deleteEntry,
     chargeLesson, addMakeupDate, switchBilling,
-    countStudentData, deleteStudentCascade,
+    countStudentData, deleteStudentCascade, isPaused, upcomingMakeups,
     addGeneralEntry, updateGeneralEntry, deleteGeneralEntry
   } from '$lib/repo';
   import type { Student, Song, Entry, GeneralEntry, Billing, BillingCard, Schedule } from '$lib/types';
@@ -29,13 +29,10 @@
   let editingDateValue = $state('');
 
   let songsExpanded = $state(false);
-  const SONGS_COLLAPSED_LIMIT = 6;
-  const shouldAutoExpand = $derived(activeSongIndex >= SONGS_COLLAPSED_LIMIT);
-  const visibleSongs = $derived(
-    songsExpanded || shouldAutoExpand || songs.length <= SONGS_COLLAPSED_LIMIT
-      ? songs
-      : songs.slice(0, SONGS_COLLAPSED_LIMIT)
-  );
+  const SONGS_COLLAPSED_LIMIT = 12;
+  // Aktiver Tab liegt jenseits der eingeklappten Songs → automatisch ausklappen
+  // (activeSongIndex ist ein Tab-Index: 0 = „Allgemein", Song i = Tab i + 1)
+  const shouldAutoExpand = $derived(activeSongIndex > SONGS_COLLAPSED_LIMIT);
 
   let editName = $state('');
   let editSchedule = $state<Schedule | null>(null);
@@ -51,10 +48,11 @@
 
   // Pausieren (v1.2.6): optionales Ab-Datum
   let pauseDate = $state('');
-  const pausePlanned = $derived(!!student && !student.archived && !!student.pausedFrom);
+  // isPaused statt archived: am Stichtag gilt die Pause, auch wenn der Sweep im Layout noch nicht lief
+  const pausePlanned = $derived(!!student && !isPaused(student) && !!student.pausedFrom);
   const pauseStatusText = $derived(
     !student ? ''
-      : student.archived ? 'Pausiert — nicht in Hauptliste'
+      : isPaused(student) ? 'Pausiert — nicht in Hauptliste'
       : student.pausedFrom ? `Aktiv — pausiert ab ${formatShortDate(student.pausedFrom)}`
       : 'Aktiv'
   );
@@ -70,7 +68,6 @@
   // Toast
   let toast = $state<{ msg: string; undoFn?: () => Promise<void> } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
-  let previousBilling = $state<Student['billing'] | null>(null);
 
   function showToast(msg: string, undoFn?: () => Promise<void>) {
     if (toastTimer) clearTimeout(toastTimer);
@@ -106,7 +103,7 @@
       const wantedSongUlid = $page.url.searchParams.get('song');
       if (wantedSongUlid && songs.length > 0) {
         const idx = songs.findIndex(s => s._id.split(':')[2] === wantedSongUlid);
-        if (idx >= 0) activeSongIndex = idx;
+        if (idx >= 0) activeSongIndex = idx + 1; // Tab 0 ist „Allgemein"
       }
       if (songs.length > 0 && activeSongIndex > 0) {
         entries = await listEntries(songs[activeSongIndex - 1]._id);
@@ -123,6 +120,12 @@
     { type: 'general', title: 'Allgemein' },
     ...songs.map(s => ({ type: 'song' as const, title: s.title, song: s }))
   ]);
+
+  // Eingeklappt: „Allgemein" + die ersten SONGS_COLLAPSED_LIMIT Songs.
+  // Von vorne geschnitten → der Schleifen-Index bleibt der Tab-Index.
+  const visibleTabs = $derived(
+    songsExpanded || shouldAutoExpand ? allTabs : allTabs.slice(0, SONGS_COLLAPSED_LIMIT + 1)
+  );
 
   async function switchTab(idx: number) {
     editingSong = false;
@@ -142,6 +145,7 @@
       songs = [song, ...songs];
       activeSongIndex = 1; // Position 1 (after Allgemein)
       entries = [];
+      editingSong = false; // offene Bearbeiten-Leiste gehörte zum vorherigen Song
     } catch (e) {
       const err = e as { status?: number };
       if (err?.status === 409) {
@@ -276,6 +280,9 @@
           ? ', zweiwöchentlich ungerade' 
           : '';
       lessonSlotStr = `${dayName} ${editSchedule.time}${cadenceStr}`;
+    } else if (student.schedule) {
+      // Termin wurde im Formular geleert — sonst stellt migrateLessonSlots ihn aus dem alten Text wieder her
+      lessonSlotStr = '';
     }
     
     // Build billing update
@@ -283,13 +290,13 @@
     switch (editBillingType) {
       case 'card': {
         const existingCharges = student.billing?.type === 'card'
-          ? (student.billing as Extract<Billing, { type: 'card' }>).charges
+          ? (student.billing as Extract<Billing, { type: 'card' }>).charges ?? []
           : [];
         // Always rebuild charges when the number differs from existing (bug fix)
         const newCharges = editCardAlreadyUsed !== existingCharges.length
           ? Array.from({ length: editCardAlreadyUsed }, (_, i) =>
               existingCharges[i] ?? {
-                date: student!.contractStart || new Date().toISOString().slice(0, 10),
+                date: student!.contractStart || todayISO(),
                 source: 'regular' as const
               }
             )
@@ -297,14 +304,17 @@
         newBilling = { type: 'card', size: editCardSize, charges: newCharges };
         break;
       }
-      case 'contract':
-        newBilling = { 
-          type: 'contract', 
-          startDate: editContractStartDate || new Date().toISOString().slice(0, 10),
+      case 'contract': {
+        // Bestehende Abrechnungen behalten — sonst unterscheidet sich jedes Speichern vom Bestand
+        const existing = student.billing?.type === 'contract' ? student.billing : null;
+        newBilling = {
+          type: 'contract',
+          startDate: editContractStartDate || existing?.startDate || todayISO(),
           monthlyRate: editContractRate,
-          charges: []
+          charges: existing?.charges ?? []
         };
         break;
+      }
       default:
         newBilling = { type: 'free' };
     }
@@ -317,9 +327,16 @@
       tariff: editTariff
     });
     
-    // Apply billing change if different
+    // Apply billing change if different — Verlaufs-Eintrag nur bei echtem Modellwechsel
     if (student && JSON.stringify(student.billing) !== JSON.stringify(newBilling)) {
-      student = await switchBilling(student, newBilling);
+      const old = student.billing;
+      const typeChanged = (old?.type ?? 'free') !== newBilling.type;
+      // Karte „Zurücksetzen" = neue Karte → die angebrochene alte gehört in den Verlauf
+      const cardReset = old?.type === 'card' && newBilling.type === 'card'
+        && (old.charges?.length ?? 0) > 0 && newBilling.charges.length === 0;
+      student = typeChanged || cardReset
+        ? await switchBilling(student, newBilling)
+        : await updateStudent(student, { billing: newBilling });
     }
     
     editingStudent = false;
@@ -351,31 +368,65 @@
   async function handleChargeLesson() {
     if (!student || !student.billing || student.billing.type === 'free') return;
 
-    if (student.billing.type === 'card') {
-      const remaining = (student.billing as import('$lib/types').BillingCard).size
-        - (student.billing as import('$lib/types').BillingCard).charges.length;
-      if (remaining <= 0 && !confirm('Karte ist leer — Stunde bei nächster Karte verrechnen?')) return;
-    }
-
-    previousBilling = student.billing;
-    student = await chargeLesson(student);
-
+    // Snapshot für „Rückgängig" — Verlauf mit sichern, weil eine neue Karte ihn verändert
+    const snapBilling = student.billing;
+    const snapHistory = student.billingHistory;
     let msg = 'Stunde abgerechnet';
-    const b = student.billing;
-    if (b?.type === 'card') {
-      const rem = b.size - b.charges.length;
-      msg = `Abgerechnet · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+
+    if (snapBilling.type === 'card' && snapBilling.size - (snapBilling.charges?.length ?? 0) <= 0) {
+      // Karte voll → alte Karte in den Verlauf, neue gleicher Größe beginnt mit dieser Stunde
+      if (!confirm(`Karte ist voll — neue ${snapBilling.size}er Karte beginnen und diese Stunde darauf abrechnen?`)) return;
+      student = await switchBilling(student, {
+        type: 'card',
+        size: snapBilling.size,
+        charges: [{ date: todayISO(), source: 'regular' }]
+      });
+      const rem = snapBilling.size - 1;
+      msg = `Neue ${snapBilling.size}er Karte · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+    } else {
+      student = await chargeLesson(student);
+      const b = student.billing;
+      if (b?.type === 'card') {
+        const rem = b.size - b.charges.length;
+        msg = `Abgerechnet · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+      }
     }
 
-    const snap = previousBilling;
     showToast(msg, async () => {
-      if (student && snap) student = await updateStudent(student, { billing: snap });
+      if (student) student = await updateStudent(student, { billing: snapBilling, billingHistory: snapHistory });
     });
   }
   
+  // Kommende Nachholtermine (vergangene bleiben im Doc, werden aber nicht gelistet)
+  const makeups = $derived(student ? upcomingMakeups(student) : []);
+
+  function formatMakeup(m: { date: string; time?: string }): string {
+    const d = new Date(m.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'long' });
+    return m.time ? `${d} · ${m.time}` : d;
+  }
+
+  async function removeMakeupDate(index: number) {
+    if (!student) return;
+    const before = student.makeupDates ?? [];
+    student = await updateStudent(student, { makeupDates: before.filter((_, i) => i !== index) });
+    showToast('Nachholtermin gelöscht', async () => {
+      if (student) student = await updateStudent(student, { makeupDates: before });
+    });
+  }
+
   async function handleAddMakeupDate() {
     if (!student || !makeupDateValue) return;
     const timeStr = makeupTimeValue || undefined;
+    // Doppelte verhindern — identische Einträge ergeben auf „Heute" doppelte Keys
+    const exists = (student.makeupDates ?? []).some(e =>
+      typeof e === 'string'
+        ? e === makeupDateValue && !timeStr
+        : e.date === makeupDateValue && (e.time || undefined) === timeStr
+    );
+    if (exists) {
+      showToast('Diesen Nachholtermin gibt es schon');
+      return;
+    }
     const dateLabel = new Date(makeupDateValue + 'T12:00:00').toLocaleDateString('de-DE', { day: '2-digit', month: 'long' });
     const timeLabel = timeStr ? ` um ${timeStr}` : '';
     student = await addMakeupDate(student, { date: makeupDateValue, time: timeStr });
@@ -479,7 +530,7 @@
 
   async function handleDeleteStudent() {
     if (!student) return;
-    const { songs: songCount, entries: entryCount } = await countStudentData(student._id);
+    const { songs: songCount, entries: entryCount } = await countStudentData(student);
     const msg = `${student.name} endgültig löschen?\n\nDamit werden auch ${songCount} Song(s) und ${entryCount} Notiz(en) unwiderruflich gelöscht — auch auf dem Server und allen Geräten.`;
     if (!confirm(msg)) return;
     await deleteStudentCascade(student);
@@ -613,13 +664,13 @@
             <button
               type="button"
               onclick={togglePause}
-              class="px-4 py-2 rounded-xl font-headline font-bold text-sm transition-all active:scale-95 {student.archived || pausePlanned ? 'bg-primary text-on-primary-container shadow-primary' : 'bg-surface-container-highest text-on-surface-variant border border-outline-variant/30'}"
+              class="px-4 py-2 rounded-xl font-headline font-bold text-sm transition-all active:scale-95 {isPaused(student) || pausePlanned ? 'bg-primary text-on-primary-container shadow-primary' : 'bg-surface-container-highest text-on-surface-variant border border-outline-variant/30'}"
             >
-              {student.archived || pausePlanned ? 'Aktivieren' : 'Pausieren'}
+              {isPaused(student) || pausePlanned ? 'Aktivieren' : 'Pausieren'}
             </button>
           </div>
 
-          {#if !student.archived && !pausePlanned}
+          {#if !isPaused(student) && !pausePlanned}
             <div>
               <label for="pause-date" class="block text-[10px] uppercase tracking-widest text-outline font-bold mb-1">
                 Pausieren ab (optional)
@@ -735,6 +786,28 @@
         </div>
       {/if}
 
+      <!-- Kommende Nachholtermine -->
+      {#if makeups.length > 0}
+        <div class="mt-3 space-y-2">
+          {#each makeups as m (m.index)}
+            <div class="flex items-center justify-between bg-surface-container-low px-4 py-2.5 rounded-lg">
+              <div class="flex items-center gap-3">
+                <span class="material-symbols-outlined text-primary text-[18px]">event</span>
+                <span class="text-sm font-semibold text-on-surface">Nachholtermin</span>
+                <span class="text-xs text-outline">{formatMakeup(m)}</span>
+              </div>
+              <button
+                onclick={() => removeMakeupDate(m.index)}
+                class="w-8 h-8 flex items-center justify-center rounded-lg text-outline-variant hover:text-error-dim hover:bg-surface-variant transition-colors border-none shrink-0"
+                aria-label="Nachholtermin löschen"
+              >
+                <span class="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
       <!-- Abrechnungs-Verlauf (nur wenn es Historie gibt) -->
       {#if student.billingHistory && student.billingHistory.length > 0}
         <details class="mt-4">
@@ -794,7 +867,7 @@
 
     {#if allTabs.length > 0}
       <div class="flex flex-wrap gap-3">
-        {#each allTabs as tab, i}
+        {#each visibleTabs as tab, i}
           {@const isGeneral = tab.type === 'general'}
           {@const isActive = i === activeSongIndex}
           {#if isActive}

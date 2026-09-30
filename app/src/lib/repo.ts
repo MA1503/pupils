@@ -2,6 +2,7 @@
 import { getLocal } from './db';
 import { ulid } from 'ulid';
 import { studentId, songId, entryId, now, today, ulidOf } from './ids';
+import { todayISO } from './date';
 import type { Student, Song, Entry, Billing, GeneralEntry } from './types';
 
 async function putLatest<T extends { _id: string; _rev?: string }>(
@@ -22,7 +23,27 @@ export async function listStudents(includeArchived = false): Promise<Student[]> 
   });
   return result.rows
     .map(r => r.doc!)
-    .filter(d => includeArchived || !d.archived);
+    .filter(d => includeArchived || !isPaused(d));
+}
+
+/** Pausiert = archiviert oder geplantes Pausendatum erreicht (auch wenn der Sweep im Layout noch nicht lief) */
+export function isPaused(student: Student, onDate: string = todayISO()): boolean {
+  return !!student.archived || (!!student.pausedFrom && student.pausedFrom <= onDate);
+}
+
+/** Nachholtermine ab einem Datum, chronologisch. index = Position in student.makeupDates (zum Löschen) */
+export function upcomingMakeups(
+  student: Student,
+  fromISO: string = todayISO()
+): Array<{ index: number; date: string; time?: string }> {
+  return (student.makeupDates ?? [])
+    .map((entry, index) => ({
+      index,
+      date: typeof entry === 'string' ? entry : entry.date,
+      time: typeof entry === 'string' ? undefined : entry.time
+    }))
+    .filter(m => m.date >= fromISO)
+    .sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
 }
 
 export async function getStudent(id: string): Promise<Student> {
@@ -204,18 +225,20 @@ export async function switchBilling(student: Student, newBilling: Billing): Prom
   });
 }
 
-/** Zählt Songs und Notizen eines Schülers (inkl. archivierter) — für den Lösch-Dialog */
-export async function countStudentData(sid: string): Promise<{ songs: number; entries: number }> {
+/**
+ * Zählt, was die Lehrerin sieht — für den Lösch-Dialog: sichtbare Songs, deren Notizen
+ * und die Allgemein-Notizen. (Die Kaskade löscht trotzdem alles, auch Archiviertes.)
+ */
+export async function countStudentData(student: Student): Promise<{ songs: number; entries: number }> {
   const db = getLocal();
-  const ulidPart = ulidOf(sid);
-  const songs = await db.allDocs({ startkey: `song:${ulidPart}:`, endkey: `song:${ulidPart}:\ufff0` });
-  let entries = 0;
-  for (const row of songs.rows) {
-    const songUlid = ulidOf(row.id);
+  const songs = await listSongs(student._id);
+  let entries = student.generalNotes?.length ?? 0;
+  for (const song of songs) {
+    const songUlid = ulidOf(song._id);
     const e = await db.allDocs({ startkey: `entry:${songUlid}:`, endkey: `entry:${songUlid}:\ufff0` });
     entries += e.rows.length;
   }
-  return { songs: songs.rows.length, entries };
+  return { songs: songs.length, entries };
 }
 
 /**

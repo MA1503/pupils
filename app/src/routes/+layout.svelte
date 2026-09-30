@@ -138,7 +138,8 @@
     for (const s of students) {
       if (s.schedule != null || !s.lessonSlot) continue;
       const parsed = parseSlotToSchedule(s.lessonSlot);
-      await updateStudent(s, { schedule: parsed ?? undefined });
+      if (!parsed) continue; // nicht erkennbar → nicht bei jedem Start neu schreiben
+      await updateStudent(s, { schedule: parsed });
     }
   }
 

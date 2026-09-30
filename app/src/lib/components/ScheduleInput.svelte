@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Schedule } from '$lib/date';
   
   interface Props {
@@ -24,21 +25,30 @@
     { key: 'biweekly-odd', label: '2-wöchig ungerade KW' }
   ];
   
-  let weekdayInput = $state('');
-  let timeInput = $state('');
-  let cadence = $state<Schedule['cadence']>('weekly');
+  // Einmalig aus value initialisieren. Kein $effect: der schrieb beim Tippen
+  // das geparste Ergebnis zurück ins Feld ("1" → "01:00" → "01:007:00").
+  // Die Komponente wird bei jedem Öffnen des Edit-Formulars neu gemountet.
+  const initial = untrack(() => value);
+  let weekdayInput = $state(WEEKDAYS.find(w => w.value === initial?.weekday)?.label ?? '');
+  let timeInput = $state(initial?.time ?? '');
+  let cadence = $state<Schedule['cadence']>(initial?.cadence ?? 'weekly');
   let showWeekdayDropdown = $state(false);
   let filteredWeekdays = $state(WEEKDAYS);
-  
-  // Initialize from value prop
-  $effect(() => {
-    if (value) {
-      const day = WEEKDAYS.find(w => w.value === value.weekday);
-      weekdayInput = day?.label ?? '';
-      timeInput = value.time;
-      cadence = value.cadence;
-    }
-  });
+
+  function matchWeekday(input: string) {
+    const q = input.trim().toLowerCase();
+    return WEEKDAYS.find(w => w.key.toLowerCase() === q || w.label.toLowerCase() === q);
+  }
+
+  // Normalisieren erst beim Verlassen des Feldes, nicht beim Tippen
+  function onWeekdayBlur() {
+    const day = matchWeekday(weekdayInput);
+    if (day) weekdayInput = day.label;
+  }
+
+  function onTimeBlur() {
+    timeInput = parseTime(timeInput);
+  }
 
   function updateFilteredWeekdays() {
     const input = weekdayInput.toLowerCase();
@@ -83,10 +93,7 @@
   }
   
   function emitChange() {
-    const day = WEEKDAYS.find(w =>
-      w.key.toLowerCase() === weekdayInput.toLowerCase() ||
-      w.label.toLowerCase() === weekdayInput.toLowerCase()
-    );
+    const day = matchWeekday(weekdayInput);
     if (!day) {
       onchange(null);
       return;
@@ -132,6 +139,7 @@
       <input
         bind:value={weekdayInput}
         oninput={onWeekdayInput}
+        onblur={onWeekdayBlur}
         onkeydown={handleWeekdayKeydown}
         placeholder="Wochentag"
         class="w-full bg-surface-container-low border-none rounded-lg px-4 py-3 text-on-surface"
@@ -154,6 +162,7 @@
     <input
       bind:value={timeInput}
       oninput={onTimeInput}
+      onblur={onTimeBlur}
       placeholder="Uhrzeit"
       class="w-28 flex-shrink-0 bg-surface-container-low border-none rounded-lg px-4 py-3 text-on-surface"
     />

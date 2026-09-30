@@ -87,10 +87,11 @@ export function parseSlotToSchedule(slot: string): Schedule | null {
   
   const biweeklyPatterns = /zweiwöchentlich|14-tägig|14tägig|alle\s+2\s*wochen|alle\s+zwei\s*wochen|bi-?weekly/;
   if (biweeklyPatterns.test(normalized)) {
-    if (normalized.includes('gerade') || normalized.includes('even')) {
-      cadence = 'biweekly-even';
-    } else if (normalized.includes('ungerade') || normalized.includes('odd')) {
+    // „ungerade" zuerst prüfen — includes('gerade') trifft auch „ungerade"
+    if (normalized.includes('ungerade') || normalized.includes('odd')) {
       cadence = 'biweekly-odd';
+    } else if (normalized.includes('gerade') || normalized.includes('even')) {
+      cadence = 'biweekly-even';
     } else {
       // Default to even if not specified (could be improved with date context)
       cadence = 'biweekly-even';
@@ -128,6 +129,10 @@ export function weekParity(date: Date): 'even' | 'odd' {
  * Nicht toISOString() — das rechnet nach UTC um und liefert abends den Vortag.
  */
 export function todayISO(): string {
-  const d = new Date();
+  return toISODate(new Date());
+}
+
+/** Datum als ISO-String (YYYY-MM-DD) in lokaler Zeit */
+export function toISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

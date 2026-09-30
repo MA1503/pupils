@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listStudents, searchStudents } from '$lib/repo';
+  import { listStudents, searchStudents, isPaused, upcomingMakeups } from '$lib/repo';
   import { students, sortedStudents, sortKey } from '$lib/stores';
   import BillingBadge from '$lib/components/BillingBadge.svelte';
+  import type { Student } from '$lib/types';
 
   let query = $state('');
   let loading = $state(true);
@@ -35,6 +36,14 @@
 
   function formatShortDate(dateStr: string): string {
     return new Date(dateStr).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  }
+
+  // „Nachholtermin Di 07.10. · 15:00" — nächster kommender Nachholtermin
+  function nextMakeupLabel(student: Student): string | null {
+    const m = upcomingMakeups(student)[0];
+    if (!m) return null;
+    const d = new Date(m.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    return m.time ? `${d} · ${m.time}` : d;
   }
 </script>
 
@@ -93,6 +102,7 @@
     </p>
   {:else}
     {#each filtered as student (student._id)}
+      {@const makeup = nextMakeupLabel(student)}
       <a
         href="/s/{student._id}"
         class="bg-surface-container-highest p-6 rounded-xl flex items-center justify-between active:scale-[0.98] transition-transform"
@@ -107,10 +117,13 @@
               <BillingBadge billing={student.billing} />
             </div>
             <p class="font-body text-sm text-outline">{student.lessonSlot || 'Kein Termin'}</p>
+            {#if makeup}
+              <p class="font-body text-xs text-primary font-bold mt-0.5">Nachholtermin {makeup}</p>
+            {/if}
           </div>
         </div>
         <div class="flex items-center gap-2">
-          {#if student.archived}
+          {#if isPaused(student)}
             <span class="text-primary-dim text-xs font-bold font-headline uppercase tracking-widest">Pausiert</span>
           {:else if student.pausedFrom}
             <span class="text-primary-dim text-xs font-bold font-headline uppercase tracking-widest">Pausiert ab {formatShortDate(student.pausedFrom)}</span>

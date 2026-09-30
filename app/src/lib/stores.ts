@@ -12,8 +12,8 @@ const DAY_ORDER: Record<string, number> = {
 
 function timeToMinutes(time: string): number {
   const parts = time.split(':');
-  const hours = parseInt(parts[0] ?? '0', 10);
-  const minutes = parseInt(parts[1] ?? '0', 10);
+  const hours = parseInt(parts[0] ?? '0', 10) || 0;
+  const minutes = parseInt(parts[1] ?? '0', 10) || 0;
   return hours * 60 + minutes;
 }
 
@@ -31,7 +31,7 @@ export function lessonSortKey(student: Student): number {
   
   // Fallback to legacy lessonSlot parsing
   const slot = student.lessonSlot;
-  if (!slot) return 9999;
+  if (!slot) return Number.MAX_SAFE_INTEGER; // ohne Termin ans Ende (9999 lag zwischen Mo und Di)
   const parts = slot.trim().split(/\s+/);
   const day = DAY_ORDER[parts[0]] ?? 9;
   const timeParts = (parts[1] ?? '').split(':');

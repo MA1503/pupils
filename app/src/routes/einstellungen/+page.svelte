@@ -170,7 +170,13 @@
     if (!editingHolidayDate || !editingHolidayName) return;
     const db = getLocal();
     const doc = await db.get<Holiday>(holiday._id);
-    await db.put({ ...doc, date: editingHolidayDate, name: editingHolidayName });
+    if (doc.date && editingHolidayDate !== doc.date) {
+      // Das Datum steckt in der _id (holiday:<date>) → neues Doc anlegen, altes löschen
+      await addManualHoliday(editingHolidayDate, editingHolidayName, doc.region ?? settings.bundesland ?? '', db);
+      await db.remove(doc._id, doc._rev!);
+    } else {
+      await db.put({ ...doc, name: editingHolidayName });
+    }
     editingHolidayId = null;
     await reloadHolidays();
   }

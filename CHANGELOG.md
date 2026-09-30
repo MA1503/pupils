@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.3.1 — 2026-09-30
+
+### Repertoire: „weitere" klappt wieder auf
+- Der Knopf „4 weitere" unter den Songs tat nichts — es wurden ohnehin immer alle Songs gezeigt. Jetzt klappt die Liste wirklich ein und aus: Zu sehen sind „Allgemein" und die ersten **12 Songs**, der Rest kommt per Knopf dazu. Bei bis zu 12 Songs gibt es keinen Knopf.
+- In der **Bibliothek** öffnete ein Klick auf einen Schüler den falschen Song (den daneben, beim ersten Song „Allgemein"). Jetzt öffnet sich genau der angeklickte Song.
+- Wer die Bearbeiten-Leiste eines Songs offen hatte und dann einen neuen Song anlegte, benannte beim Haken versehentlich den **neuen** Song um. Die Leiste schließt sich jetzt beim Anlegen.
+
+### Nachholtermine sind jetzt sichtbar
+- Ein über „Verschieben" eingetragener Nachholtermin tauchte bisher erst am Tag selbst auf der Heute-Seite auf. Jetzt steht er **auf der Schüler-Seite** unter den Knöpfen und **in der Schülerliste** unter dem regulären Termin.
+- Auf der Schüler-Seite lässt er sich mit ✕ löschen (mit „Rückgängig"). Denselben Termin zweimal einzutragen geht nicht mehr.
+- Nachholtermine finden **auch in den Ferien** statt: An einem Ferientag zeigt „Heute" den Ferien-Hinweis und darunter die Nachholtermine des Tages.
+- „Nächstes Mal" auf der Heute-Seite überspringt jetzt Ferientage und zeigt auch Nachholtermine.
+
+### Abrechnung
+- **Volle Stundenkarte:** Beim Abrechnen auf eine volle Karte beginnt jetzt eine **neue Karte** gleicher Größe mit dieser Stunde. Die alte Karte steht im Verlauf. Vorher lief die Karte ins Minus („noch -1").
+- **Festvertrag:** Beim Speichern eines Schülers (auch nur bei einer Namensänderung) gingen die abgerechneten Stunden verloren und im Verlauf erschien ein doppelter „Festvertrag". Behoben.
+- Kleine Korrekturen (Kartengröße ändern, „Abgerechnet" von 3 auf 4 korrigieren) erzeugen keinen Verlaufs-Eintrag mehr — nur ein echter Wechsel oder „Zurücksetzen" einer angefangenen Karte.
+
+### Unterrichtstermin
+- Die **Uhrzeit** ließ sich nicht normal tippen: Aus „17:00" wurde „01:007:00". Beim Wochentag wurde aus „Montag" „Montagntag". Beide Felder übernehmen die Eingabe jetzt so, wie sie getippt wird, und runden erst beim Verlassen des Feldes ab („17" → „17:00", „Mo" → „Montag").
+- Ein gelöschter Termin kam nach dem nächsten Öffnen der App zurück. Er bleibt jetzt leer.
+- „2-wöchig ungerade KW" wurde in manchen Fällen zu „gerade". Behoben.
+
+### Pausieren
+- Eine geplante Pause („Pausieren ab …") greift jetzt **genau am Stichtag**. Vorher stand der Schüler noch in der Liste und auf der Heute-Seite, bis die App neu geladen wurde.
+
+### Sonstiges
+- **„Rückgängig" ist wieder sichtbar:** Die Meldung nach dem Abrechnen (und jetzt auch nach dem Löschen eines Nachholtermins) mit dem Knopf „Rückgängig" war durchsichtig und landete ganz unten auf der Seite, oft außerhalb des Bildschirms. Sie erscheint jetzt wie vorgesehen als helle Leiste über der Navigation.
+- **Einstellungen:** Die Versionsnummer wird wieder richtig angezeigt (vorher eine lange Zahl).
+- **Ferien:** Ein manuell eingetragener freier Tag lässt sich jetzt auf ein anderes Datum verschieben. Vorher galt er weiter am alten Datum und ließ sich danach nicht mehr löschen.
+- **Endgültig löschen:** Die Abfrage zählt jetzt die Allgemein-Notizen mit und keine längst gelöschten Songs mehr.
+- **Wochenplan:** Schüler ohne Termin stehen jetzt am Ende statt zwischen Montag und Dienstag.
+- Notizen und Abrechnungen zwischen Mitternacht und 2 Uhr bekommen jetzt das richtige Datum statt das vom Vortag.
+
 ## v1.3.0 — 2026-07-12
 
 ### Neu: Abrechnungs-Verlauf
