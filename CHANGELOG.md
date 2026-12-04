@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.3 — 2026-12-04
+
+### Backup: genauere Fehlersuche
+- Scheitert der Upload zu Filen oder bricht er ab, zeigt das Protokoll unter „Letztes Backup" jetzt auch die letzten Zeilen des Filen-Protokolls. Zeilen mit Zugangsdaten werden vorher entfernt, E-Mail-Adressen unkenntlich gemacht.
+
 ## v1.4.2 — 2026-12-04
 
 ### Backup: sichtbarer Stand, kein Dauerhänger mehr

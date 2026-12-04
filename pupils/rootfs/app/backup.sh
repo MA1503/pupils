@@ -220,6 +220,24 @@ filen_error() {
   else
     echo "FEHLER: ${what} fehlgeschlagen (exit ${code})"
   fi
+  filen_log_tail
+}
+# Die Filen-CLI schreibt pro Lauf ein eigenes Debug-Log. Bei Fehlern das Ende
+# davon zeigen — gefiltert: keine Zeilen mit Zugangsdaten, keine E-Mail-Adressen.
+filen_log_tail() {
+  local f=/data/filen-cli/logs/latest.log
+  [[ -f "${f}" ]] || { echo "(kein Filen-Protokoll vorhanden)"; return 0; }
+  # Leeres Muster würde bei grep -F alles treffen → Platzhalter, der nie vorkommt
+  local pw1="${FILEN_PASSWORD:-\x01never\x01}" pw2="${BACKUP_PASSWORD:-\x01never\x01}"
+  echo "--- Filen-Protokoll (Stand $(date -u -r "${f}" +%d.%m.\ %H:%M:%SZ), letzte Zeilen, gefiltert) ---"
+  tail -n 40 "${f}" \
+    | grep -vF -e "${pw1}" -e "${pw2}" \
+    | grep -viE 'passw|key|token|secret|bearer|cookie|salt|master|private|auth|credential|session|mnemonic|recovery|kek|dek|hmac' \
+    | sed -E -e 's/[[:alnum:]._%+-]+(@|%40)[[:alnum:].-]+\.[[:alpha:]]+/<e-mail>/g' \
+             -e 's#[A-Za-z0-9+/_=-]{24,}#<…>#g' \
+             -e 's/\[[0-9, ]{20,}\]/[<…>]/g' \
+    | cut -c1-300 || true
+  echo "--- Ende Filen-Protokoll ---"
 }
 
 echo "Upload: startet → ${FILEN_REMOTE_DIR} ($(date -u +%H:%M:%SZ), Zeitlimit ${FILEN_TIMEOUT})"
