@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { loadConfig, getLocal } from '$lib/db';
   import { BUNDESLAENDER, loadSettings, saveSettings, fetchAndStoreHolidays, listHolidays, addManualHoliday, removeHoliday } from '$lib/holidays';
@@ -11,6 +11,10 @@
   let config = $state<PupilsConfig | null>(null);
   let backupRunning = $state(false);
   let backupResult = $state<{ ok: boolean; log: string } | null>(null);
+  // Stand des letzten Backups (v1.4.2) — auch nächtliche Läufe und abgebrochene Wartezeiten
+  type BackupStatus = { state: 'none' | 'running' | 'ok' | 'error' | 'aborted'; updatedAt: string | null; log: string };
+  let backupStatus = $state<BackupStatus | null>(null);
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
 
   let importRunning = $state(false);
   let importResult = $state<{ ok: boolean; log: string } | null>(null);
@@ -49,26 +53,106 @@
       db
     );
     loadingHolidays = false;
+    await refreshBackupStatus();
   });
+
+  onDestroy(() => { if (statusTimer) clearTimeout(statusTimer); });
+
+  function authHeader(): Record<string, string> {
+    return config ? { Authorization: 'Basic ' + btoa(`${config.user}:${config.pass}`) } : {};
+  }
+
+  // Wartet die App auf ein Backup, das der Server weiterführt?
+  let waitingForServer = false;
+  let startedSince: string | null = null;   // updatedAt vor dem Klick — altes Ergebnis nicht als neues zeigen
+  let pollFailures = 0;
+  const MAX_POLL_FAILURES = 6;               // ~1 Min. ohne Antwort → Knopf wieder freigeben
+
+  async function fetchBackupStatus(): Promise<BackupStatus | null> {
+    if (!config) return null;
+    try {
+      const res = await fetch('/api/backup-status', {
+        method: 'POST',
+        headers: authHeader(),
+        signal: AbortSignal.timeout(15_000)
+      });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Holt den Stand; läuft noch eins (oder wartet die App), wird alle 10 s nachgefragt */
+  async function refreshBackupStatus() {
+    if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+    const st = await fetchBackupStatus();
+    if (!st) {
+      if (waitingForServer && ++pollFailures < MAX_POLL_FAILURES) {
+        statusTimer = setTimeout(refreshBackupStatus, 10_000);
+      } else if (waitingForServer) {
+        finishWaiting({ ok: false, log: 'Keine Antwort vom Server. Der Stand erscheint hier, sobald die Seite neu geladen wird.' });
+      }
+      return;
+    }
+    pollFailures = 0;
+    backupStatus = st;
+    if (st.state === 'running') {
+      statusTimer = setTimeout(refreshBackupStatus, 10_000);
+    } else if (waitingForServer) {
+      if (st.updatedAt && st.updatedAt !== startedSince) {
+        finishWaiting({ ok: st.state === 'ok', log: st.log });
+      } else {
+        // Kein neuer Lauf im Log — der Start hat den Server nicht erreicht
+        finishWaiting({ ok: false, log: 'Das Backup wurde nicht gestartet. Bitte erneut versuchen.' });
+      }
+    }
+  }
+
+  function finishWaiting(result: { ok: boolean; log: string }) {
+    waitingForServer = false;
+    backupRunning = false;
+    backupResult = result;
+  }
+
+  const BACKUP_STATE_LABEL: Record<BackupStatus['state'], string> = {
+    none: 'Noch kein Backup gelaufen',
+    running: 'Backup läuft gerade …',
+    ok: 'Erfolgreich',
+    error: 'Fehlgeschlagen',
+    aborted: 'Abgebrochen (z. B. durch Neustart)'
+  };
+
+  function formatStamp(iso: string | null): string {
+    if (!iso) return '';
+    return new Date(iso).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  }
 
   async function runBackup() {
     if (!config) return;
     backupRunning = true;
     backupResult = null;
+    startedSince = backupStatus?.updatedAt ?? null;
+    pollFailures = 0;
     try {
       const res = await fetch('/api/backup', {
         method: 'POST',
-        headers: { Authorization: 'Basic ' + btoa(`${config.user}:${config.pass}`) },
+        headers: authHeader(),
         signal: AbortSignal.timeout(300_000)
       });
-      backupResult = { ok: res.ok, log: await res.text() };
-    } catch (e) {
-      backupResult = { ok: false, log: `Fehler: ${e instanceof Error ? e.message : String(e)}` };
-    } finally {
-      backupRunning = false;
+      if (res.status === 409 || res.status === 502 || res.status === 504) {
+        // läuft bereits bzw. Proxy hat aufgegeben — der Server arbeitet weiter
+        waitingForServer = true;
+      } else {
+        backupResult = { ok: res.ok, log: await res.text() };
+        backupRunning = false;
+      }
+    } catch {
+      // Zeitüberschreitung oder Verbindung weg: Backup läuft womöglich auf dem Server weiter
+      waitingForServer = true;
     }
+    await refreshBackupStatus();
   }
-  
+
   async function importBackup(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -431,6 +515,29 @@
   >
     {backupRunning ? 'Backup läuft…' : 'Backup jetzt starten'}
   </button>
+
+  {#if backupRunning && !backupResult}
+    <p class="mt-2 text-xs text-on-surface-variant">
+      Das kann beim ersten Mal etwas dauern. Du kannst die Seite verlassen — das Backup läuft auf dem Server weiter.
+    </p>
+  {/if}
+
+  {#if backupStatus && !backupResult}
+    <div class="mt-4 p-4 rounded-xl {backupStatus.state === 'error' || backupStatus.state === 'aborted' ? 'bg-error-container text-on-error-container' : 'bg-surface-container-low text-on-surface'}">
+      <p class="font-headline font-bold text-sm">
+        Letztes Backup: {BACKUP_STATE_LABEL[backupStatus.state]}
+      </p>
+      {#if backupStatus.updatedAt}
+        <p class="text-xs opacity-80">{backupStatus.state === 'running' ? 'Zuletzt aktiv' : 'Am'} {formatStamp(backupStatus.updatedAt)}</p>
+      {/if}
+      {#if backupStatus.log}
+        <details class="mt-2 text-xs" open={backupStatus.state !== 'ok'}>
+          <summary class="cursor-pointer">Protokoll</summary>
+          <pre class="mt-2 font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">{backupStatus.log}</pre>
+        </details>
+      {/if}
+    </div>
+  {/if}
 
   {#if backupResult}
     <div class="mt-4 p-4 rounded-xl {backupResult.ok ? 'bg-primary/10 text-primary' : 'bg-error-container text-on-error-container'}">

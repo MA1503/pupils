@@ -6,6 +6,9 @@ const path = require('path');
 const PORT = 9000;
 const LOCK = '/tmp/backup-running.lock';
 const LOG  = '/tmp/backup-last.log';
+const LAST_LOG = '/data/backup-last.log';          // schreibt backup.sh selbst (auch Cron)
+const FLOCK = '/tmp/pupils-backup.flock';           // dieselbe Sperre wie in backup.sh
+const MAX_LOG_CHARS = 64 * 1024;
 const COUCHDB_VERIFY_URL = 'http://127.0.0.1:5984/pupils/';
 const COUCHDB_COMPACT_URL = 'http://127.0.0.1:5984/pupils/_compact';
 const MAX_BODY = 25 * 1024 * 1024;      // wie client_max_body_size in nginx
@@ -204,8 +207,38 @@ async function handleBackup(req, res) {
   }
 }
 
+/** Läuft gerade ein Backup? flock -n auf dieselbe Datei wie backup.sh; 75 = belegt */
+function backupLocked() {
+  return new Promise((resolve) => {
+    const proc = spawn('flock', ['-n', '-E', '75', FLOCK, 'true'], { stdio: 'ignore' });
+    proc.on('error', () => resolve(false));
+    proc.on('exit', (code) => resolve(code === 75));
+  });
+}
+
+/** Stand des letzten Backups — auch wenn die App beim Warten aufgegeben hat */
+async function handleBackupStatus(req, res) {
+  const running = await backupLocked();
+  let log = '';
+  let updatedAt = null;
+  try {
+    const st = fs.statSync(LAST_LOG);
+    updatedAt = st.mtime.toISOString();
+    log = fs.readFileSync(LAST_LOG, 'utf8');
+    if (log.length > MAX_LOG_CHARS) log = '…\n' + log.slice(-MAX_LOG_CHARS);
+  } catch { /* noch nie gelaufen */ }
+  let state = 'none';
+  if (running) state = 'running';
+  else if (/=== Backup Ende: OK/.test(log)) state = 'ok';
+  else if (/=== Backup Ende: FEHLER/.test(log)) state = 'error';
+  else if (log) state = 'aborted';   // kein Ende-Eintrag, keine Sperre → z. B. Neustart
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ state, updatedAt, log }));
+}
+
 const ROUTES = {
   '/backup': handleBackup,
+  '/backup-status': handleBackupStatus,
   '/compact': handleCompact,
   '/export': handleExport,
   '/unpack': handleUnpack

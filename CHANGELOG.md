@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.4.2 — 2026-12-04
+
+### Backup: sichtbarer Stand, kein Dauerhänger mehr
+- In den Einstellungen steht jetzt **„Letztes Backup"**: ob es geklappt hat, wann es lief und das Protokoll dazu. Das gilt auch für die nächtliche Sicherung und wenn die App beim Warten aufgegeben hat.
+- Dauert „Backup jetzt starten" länger, kann die Seite verlassen werden. Die App zeigt das Ergebnis, sobald das Backup fertig ist.
+- Antwortet Filen nicht, wird der Upload nach **30 Minuten abgebrochen** und als Fehler gemeldet. Vorher konnte ein hängender Upload alle weiteren Sicherungen blockieren, auch die nächtliche. Für das Spiegeln der (großen) Home-Assistant-Sicherungen gilt ein Limit von 6 Stunden.
+- Protokolle in der App lassen sich jetzt scrollen, statt die Seite zu verlängern.
+
 ## v1.4.1 — 2026-12-04
 
 ### Unterricht beenden: Feinschliff

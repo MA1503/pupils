@@ -238,6 +238,10 @@ input, textarea {
 .h-full { height: 100%; }
 .max-h-40 { max-height: 10rem; }
 .max-h-48 { max-height: 12rem; }
+.max-h-60 { max-height: 15rem; }
+.overflow-y-auto { overflow-y: auto; }
+.cursor-pointer { cursor: pointer; }
+.opacity-80 { opacity: 0.8; }
 .min-h-screen { min-height: 100vh; }
 .min-h-dvh { min-height: 100dvh; }
 

@@ -8,10 +8,43 @@ OPTIONS=/data/options.json
 BACKUP_DIR=/data/backups
 HA_BACKUP_DIR=/backup
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
+LAST_LOG=/data/backup-last.log          # bleibt über Neustarts; App zeigt es an
+FILEN_TIMEOUT="${FILEN_TIMEOUT:-30m}"   # hängt Filen, blockiert es nicht jedes weitere Backup
+FILEN_HA_TIMEOUT="${FILEN_HA_TIMEOUT:-6h}"  # HA-Sicherungen sind groß (GB) — eigenes Limit
 
 # --- 0. Sperre: Cron und Knopf dürfen nie gleichzeitig laufen ---
 exec 9>/tmp/pupils-backup.flock
-flock -n 9 || { echo "Backup läuft bereits."; exit 1; }
+# -w 5: die Statusabfrage der App hält die Sperre kurz selbst
+flock -w 5 9 || { echo "Backup läuft bereits."; exit 1; }
+
+# Ab hier alles zusätzlich nach ${LAST_LOG} — egal ob Cron oder App startet.
+# tee bekommt fd 9 nicht mit, sonst hielte es die Sperre fest.
+exec > >(tee "${LAST_LOG}" 9>&-) 2>&1
+TEE_PID=$!
+
+WORK=""
+FILEN_PID=""
+BEAT_PID=""
+finish() {
+  local code=$?
+  # Bei Abbruch (SIGTERM) laufendes Filen und Heartbeat mitnehmen
+  if [[ -n "${FILEN_PID}" ]]; then kill "${FILEN_PID}" 2>/dev/null || true; fi
+  if [[ -n "${BEAT_PID}" ]]; then kill "${BEAT_PID}" 2>/dev/null || true; fi
+  if [[ -n "${WORK}" ]]; then rm -rf "${WORK}"; fi
+  if [[ ${code} -ne 0 ]]; then
+    echo "=== Backup Ende: FEHLER (exit ${code}) ==="
+  fi
+  # Sperre sofort freigeben, dann tee höchstens 10 s fertig schreiben lassen.
+  # (Hält ein Überlebender die Pipe offen, nicht ewig warten.)
+  exec >&- 2>&- 9>&-
+  local i
+  for i in $(seq 1 20); do
+    kill -0 "${TEE_PID}" 2>/dev/null || break
+    sleep 0.5
+  done
+}
+trap finish EXIT
+trap 'echo "Abgebrochen (Signal)."; exit 143' TERM INT
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 echo "=== Backup Start: ${TS} ==="
@@ -99,7 +132,6 @@ shopt -u nullglob
 
 # --- 6. Dump in ein temporäres Verzeichnis außerhalb von /data/backups ---
 WORK=$(mktemp -d)
-trap 'rm -rf "${WORK}"' EXIT
 DUMP="${WORK}/pupils-${TS}.json"
 ARCHIVE="${BACKUP_DIR}/pupils-${TS}.7z"
 
@@ -147,15 +179,54 @@ if [[ -z "${FILEN_EMAIL}" ]] || [[ -z "${FILEN_PASSWORD}" ]]; then
   exit 0
 fi
 
+# Filen-Aufruf mit Zeitlimit. timeout beendet die ganze Prozessgruppe
+# (auch den rclone-Kindprozess); fd 9 wird nicht vererbt, damit ein
+# Überlebender die Sperre nicht festhält. stdin zu: nie auf Eingabe warten.
+filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
+  local limit="$3"
+  # Lebenszeichen alle 5 Min., damit im Log sichtbar ist, ab wann es hängt
+  # (sleep im Hintergrund + wait, damit kill auch den sleep beendet — sonst
+  # hielte er die Log-Pipe bis zu 5 Min. offen)
+  ( sp=""; trap '[[ -n "${sp}" ]] && kill "${sp}" 2>/dev/null; exit 0' TERM
+    n=0
+    while :; do
+      sleep 300 & sp=$!; wait "${sp}"
+      kill -0 "$$" 2>/dev/null || exit 0   # Skript weg (z. B. SIGTERM) → nicht als Waise weiterschreiben
+      n=$((n + 5)); echo "… Filen arbeitet noch (${n} Min.)"
+    done
+  ) 9>&- &
+  BEAT_PID=$!
+  local rc=0
+  # Im Hintergrund + wait: so unterbricht ein SIGTERM sofort (sonst erst nach Filen)
+  timeout --kill-after=60 "${limit}" \
+    filen \
+      --email "${FILEN_EMAIL}" \
+      --password "${FILEN_PASSWORD}" \
+      --config-dir /data/filen-cli \
+      --skip-update \
+      rclone sync "$1" "$2" </dev/null 9>&- 2>&1 &
+  FILEN_PID=$!
+  wait "${FILEN_PID}" || rc=$?
+  FILEN_PID=""
+  kill "${BEAT_PID}" 2>/dev/null || true
+  wait "${BEAT_PID}" 2>/dev/null || true
+  BEAT_PID=""
+  return "${rc}"
+}
+filen_error() {
+  local what="$1" code="$2" limit="$3"
+  if [[ "${code}" -eq 124 || "${code}" -eq 137 ]]; then
+    echo "FEHLER: ${what} nach ${limit} abgebrochen (Zeitlimit — Filen hat nicht geantwortet)"
+  else
+    echo "FEHLER: ${what} fehlgeschlagen (exit ${code})"
+  fi
+}
+
+echo "Upload: startet → ${FILEN_REMOTE_DIR} ($(date -u +%H:%M:%SZ), Zeitlimit ${FILEN_TIMEOUT})"
 FILEN_OUT=0
-filen \
-  --email "${FILEN_EMAIL}" \
-  --password "${FILEN_PASSWORD}" \
-  --config-dir /data/filen-cli \
-  --skip-update \
-  rclone sync "${BACKUP_DIR}/" "filen:${FILEN_REMOTE_DIR}" 2>&1 || FILEN_OUT=$?
+filen_sync "${BACKUP_DIR}/" "filen:${FILEN_REMOTE_DIR}" "${FILEN_TIMEOUT}" || FILEN_OUT=$?
 if [[ "${FILEN_OUT}" -ne 0 ]]; then
-  echo "FEHLER: Filen-Upload fehlgeschlagen (exit ${FILEN_OUT})"
+  filen_error "Filen-Upload" "${FILEN_OUT}" "${FILEN_TIMEOUT}"
   exit 1
 fi
 echo "Upload: OK → ${FILEN_REMOTE_DIR}"
@@ -166,18 +237,14 @@ if [[ "${MIRROR_HA_BACKUPS}" == "true" ]]; then
     echo "FEHLER: ${HA_BACKUP_DIR} ist nicht vorhanden — HA-Sicherungen nicht gespiegelt"
     exit 1
   fi
+  echo "HA-Sicherungen: starten → ${FILEN_HA_REMOTE_DIR} ($(date -u +%H:%M:%SZ), Zeitlimit ${FILEN_HA_TIMEOUT})"
   HA_OUT=0
-  filen \
-    --email "${FILEN_EMAIL}" \
-    --password "${FILEN_PASSWORD}" \
-    --config-dir /data/filen-cli \
-    --skip-update \
-    rclone sync "${HA_BACKUP_DIR}/" "filen:${FILEN_HA_REMOTE_DIR}" 2>&1 || HA_OUT=$?
+  filen_sync "${HA_BACKUP_DIR}/" "filen:${FILEN_HA_REMOTE_DIR}" "${FILEN_HA_TIMEOUT}" || HA_OUT=$?
   if [[ "${HA_OUT}" -ne 0 ]]; then
-    echo "FEHLER: HA-Sicherungen spiegeln fehlgeschlagen (exit ${HA_OUT})"
+    filen_error "HA-Sicherungen spiegeln" "${HA_OUT}" "${FILEN_HA_TIMEOUT}"
     exit 1
   fi
   echo "HA-Sicherungen: OK → ${FILEN_HA_REMOTE_DIR}"
 fi
 
-echo "=== Backup Ende: OK ==="
+echo "=== Backup Ende: OK ($(date -u +%H:%M:%SZ)) ==="

@@ -44,6 +44,10 @@ Die Backups sind seit v1.4.0 **verschlüsselte 7-Zip-Archive** (`pupils-*.7z`, A
 
 Alle drei **im Passwortmanager und ausgedruckt im Ordner** aufbewahren. Geht eines davon verloren, hilft auch das beste Backup nichts. Ein vergessenes Backup-Kennwort lässt sich nicht zurücksetzen.
 
+## Läuft das Backup überhaupt?
+
+In der App unter **Einstellungen → Letztes Backup** stehen der Stand und das Protokoll des letzten Laufs, egal ob nachts oder von Hand gestartet. Auf dem Server liegt es als `/data/backup-last.log` im Add-on. Ein Filen-Upload, der nicht antwortet, wird nach 30 Minuten abgebrochen und als Fehler gemeldet. Für das Spiegeln der Home-Assistant-Sicherungen (`mirror_ha_backups`) gelten 6 Stunden. Passt eine sehr große HA-Sicherung bei langsamem Upload nicht hinein, scheitert das Spiegeln jede Nacht. Dann die Option ausschalten oder ältere HA-Sicherungen löschen.
+
 ## Szenario C: filen.io nicht verfügbar oder Account verloren
 
 **Datenverlust: keiner** — das Handy hat die vollständige DB in IndexedDB
