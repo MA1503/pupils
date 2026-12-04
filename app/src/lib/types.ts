@@ -6,17 +6,29 @@ export type Schedule = {
   cadence: 'weekly' | 'biweekly-even' | 'biweekly-odd';
 };
 
+export type Charge = {
+  date: string;                    // ISO-Date
+  source: 'regular' | 'makeup';
+  estimated?: boolean;             // über „Abgerechnet" nachgetragen — Datum unbekannt
+};
+
+/** Gekauft, noch nicht begonnen (v1.4) */
+export type QueuedCard = { id: string; size: number; boughtAt: string };
+
 export type BillingCard = {
   type: 'card';
+  id?: string;            // ab v1.4; ulid()
   size: number;           // z.B. 10
-  charges: Array<{ date: string; source: 'regular' | 'makeup' }>;
+  boughtAt?: string;      // ISO-Date, ab v1.4; fehlt bei alten Karten
+  charges: Charge[];
+  queued?: QueuedCard[];  // nur an der aktuellen Karte; in Kaufreihenfolge
 };
 
 export type BillingContract = {
   type: 'contract';
   startDate: string;      // ISO-Date
   monthlyRate?: number;
-  charges: Array<{ date: string; source: 'regular' | 'makeup' }>;
+  charges: Charge[];
 };
 
 export type BillingFree = {

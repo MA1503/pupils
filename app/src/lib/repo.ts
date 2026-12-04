@@ -3,7 +3,7 @@ import { getLocal } from './db';
 import { ulid } from 'ulid';
 import { studentId, songId, entryId, now, today, ulidOf } from './ids';
 import { todayISO } from './date';
-import type { Student, Song, Entry, Billing, GeneralEntry } from './types';
+import type { Student, Song, Entry, Billing, BillingCard, QueuedCard, GeneralEntry } from './types';
 
 async function putLatest<T extends { _id: string; _rev?: string }>(
   db: PouchDB.Database,
@@ -216,13 +216,54 @@ export async function addMakeupDate(student: Student, slot: { date: string; time
 export async function switchBilling(student: Student, newBilling: Billing): Promise<Student> {
   const updatedHistory = [...(student.billingHistory || [])];
   if (student.billing && student.billing.type !== 'free') {
-    updatedHistory.push({ ...student.billing, endedAt: today() });
+    // Vorgemerkte Karten gehören nur an die aktuelle Karte, nie in den Verlauf
+    const old = { ...student.billing };
+    if (old.type === 'card') delete old.queued;
+    updatedHistory.push({ ...old, endedAt: today() });
   }
 
   return updateStudent(student, {
     billing: newBilling,
     billingHistory: updatedHistory
   });
+}
+
+/**
+ * Reststunden einer Karte: aktuelle Karte und Summe der vorgemerkten Karten.
+ * Für andere Modelle { current: 0, queued: 0 }.
+ */
+export function cardRemaining(billing: Billing | undefined): { current: number; queued: number } {
+  if (!billing || billing.type !== 'card') return { current: 0, queued: 0 };
+  return {
+    current: billing.size - (billing.charges?.length ?? 0),
+    queued: (billing.queued ?? []).reduce((sum, q) => sum + q.size, 0)
+  };
+}
+
+/**
+ * Neue Karte kaufen (v1.4). Sie kommt immer hinten an `queued` — die Kaufreihenfolge bleibt.
+ * Ist die aktuelle Karte voll, wird sofort die ERSTE vorgemerkte Karte zur aktuellen
+ * (nicht zwingend die eben gekaufte). `started` ist dann diese Karte, sonst null.
+ */
+export async function buyCard(
+  student: Student,
+  size: number,
+  boughtAt: string
+): Promise<{ student: Student; started: QueuedCard | null }> {
+  if (student.billing?.type !== 'card') return { student, started: null };
+  const card: BillingCard = student.billing;
+  const queued: QueuedCard[] = [...(card.queued ?? []), { id: ulid(), size, boughtAt }];
+
+  if (card.size - (card.charges?.length ?? 0) <= 0) {
+    const [q, ...rest] = queued;
+    const updated = await switchBilling(student, {
+      type: 'card', id: q.id, size: q.size, boughtAt: q.boughtAt, charges: [], queued: rest
+    });
+    return { student: updated, started: q };
+  }
+
+  const updated = await updateStudent(student, { billing: { ...card, queued } });
+  return { student: updated, started: null };
 }
 
 /**

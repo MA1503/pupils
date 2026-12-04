@@ -16,15 +16,33 @@
 
 **Datenverlust: max. 24 Stunden** (Cron-Intervall)
 
+Die Backups sind seit v1.4.0 **verschlüsselte 7-Zip-Archive** (`pupils-*.7z`, AES-256, auch die Dateinamen im Archiv sind verschlüsselt). Ohne das Backup-Kennwort (Add-on-Option `backup_password`) lassen sie sich nicht öffnen.
+
 1. Letztes Backup von filen.io laden:
-   - Webinterface: filen.io → `/pupils-backups/` → neuestes `pupils-*.json` herunterladen
-   - Oder: `filen --email … --password … download /pupils-backups/pupils-YYYY….json ./`
-2. Frischen Docker-Host starten (oder neuen Pi aufsetzen wie in Szenario A)
-3. Restore:
+   - Webinterface: filen.io → `/pupils-backups/` (bzw. der Ordner aus `filen_remote_dir`) → neuestes `pupils-*.7z` herunterladen
+   - Oder: `filen --email … --password … download /pupils-backups/pupils-YYYY….7z ./`
+2. Archiv entpacken — mit 7-Zip (Windows), Keka (Mac) oder `7zz`/`7z` (Linux) und dem **Backup-Kennwort**:
+   ```bash
+   7zz x pupils-YYYY….7z        # fragt nach dem Backup-Kennwort
+   ```
+   Darin liegt die bekannte `pupils-YYYY….json`.
+3. Frischen Docker-Host starten (oder neuen Pi aufsetzen wie in Szenario A)
+4. Restore:
    ```bash
    ./scripts/restore.sh pupils-YYYY….json http://localhost:5984 admin <adminpassword>
    ```
-4. Fertig — alle Daten wiederhergestellt
+   Alternativ in der App: Einstellungen → „Backup importieren" mit der entpackten `.json`.
+5. Fertig — alle Daten wiederhergestellt
+
+## Ohne diese drei Dinge sind die Sicherungen verloren
+
+| Was | Wofür |
+|---|---|
+| **Backup-Kennwort** (`backup_password`) | öffnet die `pupils-*.7z`-Archive |
+| **Filen-Passwort** | Zugang zu den Archiven bei filen.io |
+| **HA-Notfallschlüssel** (Einstellungen → System → Sicherungen) | öffnet die verschlüsselten Home-Assistant-Sicherungen |
+
+Alle drei **im Passwortmanager und ausgedruckt im Ordner** aufbewahren. Geht eines davon verloren, hilft auch das beste Backup nichts. Ein vergessenes Backup-Kennwort lässt sich nicht zurücksetzen.
 
 ## Szenario C: filen.io nicht verfügbar oder Account verloren
 
@@ -42,7 +60,7 @@
 
 ## Szenario D: CouchDB-Format in 10+ Jahren obsolet
 
-Das Backup-Format ist **CouchDB-neutrales JSON**:
+Das Backup-Format ist **CouchDB-neutrales JSON** — es steckt im verschlüsselten Archiv `pupils-*.7z` (vorher mit 7-Zip und dem Backup-Kennwort entpacken, siehe Szenario B):
 ```json
 { "total_rows": 47, "rows": [{ "id": "student:...", "doc": { ... } }, ...] }
 ```

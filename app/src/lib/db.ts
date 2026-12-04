@@ -7,8 +7,13 @@ let local: PouchDB.Database | null = null;
 let syncHandler: PouchDB.Replication.Sync<object> | null = null;
 
 export function getLocal(): PouchDB.Database {
-  if (!local) local = new PouchDB('pupils');
+  if (!local) local = new PouchDB('pupils', { auto_compaction: true });
   return local;
+}
+
+/** Alte Revisionen (z. B. mit früheren Namen) aus der lokalen IndexedDB entfernen */
+export async function compactLocal(): Promise<void> {
+  await getLocal().compact();
 }
 
 // --------------- Sync-Status-Emitter ---------------

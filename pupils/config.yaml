@@ -17,13 +17,17 @@ panel_title: "Vocal Lab"
 startup: "application"
 map:
   - data:rw
+  - backup:ro
+# HA-Sicherungen sollen die verschlüsselten Pupils-Archive nicht nochmal enthalten.
+# Supervisor prüft jedes Muster per PurePath.match gegen den vollen Pfad (rechtsbündig).
+backup_exclude:
+  - "backups/*"
 environment:
   COUCHDB_USER: admin
   COUCHDB_PASSWORD: "{{couchdb_password}}"
   FILEN_EMAIL: "{{filen_email}}"
   FILEN_PASSWORD: "{{filen_password}}"
   COUCHDB_URL: "http://127.0.0.1:5984"
-  FILEN_REMOTE_DIR: "/pupils-backups"
   BACKUP_RETENTION_DAYS: "30"
   STUDIO_NAME: "{{studio_name}}"
 options:
@@ -32,9 +36,17 @@ options:
   filen_email: ""
   filen_password: ""
   studio_name: ""
+  backup_password: ""
+  filen_remote_dir: "/pupils-backups"
+  mirror_ha_backups: false
+  filen_ha_remote_dir: "/pupils-ha-backups"
 schema:
   teacher_password: "password"
   couchdb_password: "password"
   filen_email: "str"
   filen_password: "password"
   studio_name: "str"
+  backup_password: "password"
+  filen_remote_dir: "str"
+  mirror_ha_backups: "bool"
+  filen_ha_remote_dir: "str"

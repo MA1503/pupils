@@ -506,3 +506,6 @@ details summary::-webkit-details-marker { display: none; }
 .font-body { font-family: var(--font-body); }
 .cursor-not-allowed { cursor: not-allowed; }
 .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.list-none { list-style: none; }
+.min-w-0 { min-width: 0; }
+.w-20 { width: 5rem; }

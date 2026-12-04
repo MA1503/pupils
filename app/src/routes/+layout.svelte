@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { loadConfig, startSync, onSyncStatus, getLocal, testConnection } from '$lib/db';
+  import { version } from '$app/environment';
+  import { loadConfig, startSync, onSyncStatus, getLocal, testConnection, compactLocal } from '$lib/db';
   import { syncStatus } from '$lib/stores';
   import { loadSettings, fetchAndStoreHolidays } from '$lib/holidays';
   import { listStudents, updateStudent, listSongs, listEntries, archiveSong } from '$lib/repo';
@@ -12,6 +13,13 @@
   let { children } = $props();
   let currentPath = $derived($page.url.pathname);
   let studioName = $state('');
+
+  // Warnungen vom Server (run.sh → studio.json): nicht wegklickbar
+  const WARNING_TEXTS: Record<string, string> = {
+    'default-password': 'Es ist noch ein Vorgabe-Passwort (changeme) gesetzt. Bitte in den Add-on-Einstellungen ändern.',
+    'no-backup-password': 'Kein Backup-Kennwort gesetzt — es werden keine Sicherungen erstellt. Bitte in den Add-on-Einstellungen eintragen.'
+  };
+  let serverWarnings = $state<string[]>([]);
 
   // Sync-Problem-Banner: 'auth' = Passwort falsch, 'offline' = Server nicht erreichbar.
   // Aktiver Check statt Sync-Events: PouchDB meldet mit retry:true bei toter
@@ -78,17 +86,35 @@
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (data?.studioName) studioName = data.studioName;
+        if (Array.isArray(data?.warnings)) {
+          serverWarnings = data.warnings.filter((w: unknown): w is string => typeof w === 'string' && w in WARNING_TEXTS);
+        }
       })
       .catch(() => {});
     
     // Run migrations and holiday fetch after sync starts
     runMigrationsAndHolidays();
 
+    // Einmal pro App-Version alte Revisionen lokal entfernen (im Hintergrund)
+    compactOncePerVersion();
+
     return () => {
       unsubscribe();
       if (healthTimer) clearInterval(healthTimer);
     };
   });
+
+  const COMPACTED_KEY = 'pupilsCompactedVersion';
+
+  async function compactOncePerVersion() {
+    try {
+      if (localStorage.getItem(COMPACTED_KEY) === version) return;
+      await compactLocal();
+      localStorage.setItem(COMPACTED_KEY, version);
+    } catch (e) {
+      console.error('Lokale Kompaktierung fehlgeschlagen:', e);
+    }
+  }
 
   async function runMigrationsAndHolidays() {
     try {
@@ -214,6 +240,14 @@
 
     <!-- Content -->
     <div class="mt-20 px-6 pb-6">
+      {#each serverWarnings as w (w)}
+        <div class="mb-4 p-4 rounded-xl bg-error-container text-on-error-container" role="alert">
+          <p class="text-sm font-body">
+            <span class="font-headline font-bold">Achtung:</span>
+            {WARNING_TEXTS[w]}
+          </p>
+        </div>
+      {/each}
       {#if syncProblem === 'auth' && currentPath !== '/setup'}
         <div class="mb-4 p-4 rounded-xl bg-error-container text-on-error-container flex items-center justify-between gap-3">
           <p class="text-sm font-body">

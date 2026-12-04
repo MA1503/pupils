@@ -15,10 +15,28 @@ OPTIONS=/data/options.json
 # TEACHER_PASSWORD is only in options.json, not needed as env var for backup
 TEACHER_PASSWORD=$(jq -r '.teacher_password // empty' "${OPTIONS}")
 export STUDIO_NAME=$(jq -r '.studio_name // empty' "${OPTIONS}")
+BACKUP_PASSWORD=$(jq -r '.backup_password // empty' "${OPTIONS}")
 
 if [[ -z "${TEACHER_PASSWORD}" ]] || [[ -z "${COUCHDB_PASSWORD:-}" ]]; then
   echo "[init] FEHLER: teacher_password und couchdb_password müssen gesetzt sein!"
   exit 1
+fi
+
+# --- Warnungen (Log + rote Leiste in der App über studio.json) ---
+WARNINGS=()
+if [[ "${TEACHER_PASSWORD}" == "changeme" ]] || [[ "${COUCHDB_PASSWORD}" == "changeme" ]]; then
+  echo "[init] WARNUNG: teacher_password oder couchdb_password ist noch das Vorgabe-Passwort changeme — bitte in den Add-on-Einstellungen ändern."
+  WARNINGS+=("default-password")
+fi
+if [[ -z "${BACKUP_PASSWORD}" ]]; then
+  echo "[init] WARNUNG: Kein Backup-Kennwort gesetzt — Backups schlagen fehl."
+  WARNINGS+=("no-backup-password")
+fi
+unset BACKUP_PASSWORD
+if [[ ${#WARNINGS[@]} -gt 0 ]]; then
+  WARNINGS_JSON=$(printf '%s\n' "${WARNINGS[@]}" | jq -R . | jq -sc .)
+else
+  WARNINGS_JSON='[]'
 fi
 
 # --- CouchDB Konfiguration ---
@@ -86,7 +104,8 @@ curl -sf -u "admin:${COUCHDB_PASSWORD}" \
 echo "[run] DB und Users konfiguriert."
 
 # Studio-Name als JSON für das Frontend (Runtime-Config, nicht Build-Time)
-echo "{\"studioName\":\"${STUDIO_NAME:-}\"}" > /var/www/pupils/studio.json
+jq -n --arg name "${STUDIO_NAME:-}" --argjson warnings "${WARNINGS_JSON}" \
+  '{studioName: $name, warnings: $warnings}' > /var/www/pupils/studio.json
 echo "[run] studio.json geschrieben."
 
 # --- Backup-Cron starten (Hintergrund) ---

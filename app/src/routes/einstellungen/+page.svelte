@@ -386,6 +386,9 @@
   <p class="text-xs text-outline mt-2">
     Spielt ein Backup-JSON wieder ein. Bestehende Einträge werden nie überschrieben.
   </p>
+  <p class="text-xs text-outline mt-2">
+    Backups vom Server sind verschlüsselt (.7z) — vorher mit 7-Zip und dem Backup-Kennwort entpacken.
+  </p>
 
   {#if importResult}
     <div class="mt-4 p-4 rounded-xl {importResult.ok ? 'bg-primary/10 text-primary' : 'bg-error-container text-on-error-container'}">

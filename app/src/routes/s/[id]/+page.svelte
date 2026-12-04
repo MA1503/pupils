@@ -7,10 +7,12 @@
     listEntries, createEntry, updateEntry, deleteEntry,
     chargeLesson, addMakeupDate, switchBilling,
     countStudentData, deleteStudentCascade, isPaused, upcomingMakeups,
+    buyCard, cardRemaining,
     addGeneralEntry, updateGeneralEntry, deleteGeneralEntry
   } from '$lib/repo';
-  import type { Student, Song, Entry, GeneralEntry, Billing, BillingCard, Schedule } from '$lib/types';
+  import type { Student, Song, Entry, GeneralEntry, Billing, BillingCard, Charge, Schedule } from '$lib/types';
   import { todayISO } from '$lib/date';
+  import { ulid } from 'ulid';
   import ScheduleInput from '$lib/components/ScheduleInput.svelte';
   import BillingBadge from '$lib/components/BillingBadge.svelte';
 
@@ -64,6 +66,11 @@
   let showMakeupInput = $state(false);
   let makeupDateValue = $state('');
   let makeupTimeValue = $state('');
+
+  // Neue Karte kaufen (v1.4)
+  let showBuyCardInput = $state(false);
+  let buyCardSize = $state(10);
+  let buyCardDate = $state('');
 
   // Toast
   let toast = $state<{ msg: string; undoFn?: () => Promise<void> } | null>(null);
@@ -269,6 +276,11 @@
 
   async function saveStudent() {
     if (!student) return;
+
+    // Vorgemerkte Karten gehen beim Modellwechsel verloren → vorher fragen, BEVOR irgendetwas gespeichert wird
+    if (student.billing?.type === 'card' && editBillingType !== 'card' && (student.billing.queued?.length ?? 0) > 0) {
+      if (!confirm('Es ist noch eine gekaufte Karte vorgemerkt. Trotzdem wechseln?')) return;
+    }
     
     // Build lessonSlot string from schedule for backward compatibility
     let lessonSlotStr = student.lessonSlot;
@@ -289,19 +301,19 @@
     let newBilling: Billing;
     switch (editBillingType) {
       case 'card': {
-        const existingCharges = student.billing?.type === 'card'
-          ? (student.billing as Extract<Billing, { type: 'card' }>).charges ?? []
-          : [];
+        const existingCard = student.billing?.type === 'card' ? student.billing : null;
+        const existingCharges = existingCard?.charges ?? [];
         // Always rebuild charges when the number differs from existing (bug fix)
-        const newCharges = editCardAlreadyUsed !== existingCharges.length
+        // Neu nachgetragene Stunden: Datum unbekannt → estimated
+        const newCharges: Charge[] = editCardAlreadyUsed !== existingCharges.length
           ? Array.from({ length: editCardAlreadyUsed }, (_, i) =>
-              existingCharges[i] ?? {
-                date: student!.contractStart || todayISO(),
-                source: 'regular' as const
-              }
+              existingCharges[i] ?? { date: todayISO(), source: 'regular' as const, estimated: true }
             )
           : existingCharges;
-        newBilling = { type: 'card', size: editCardSize, charges: newCharges };
+        // id, boughtAt und queued der bestehenden Karte übernehmen — sonst unterscheidet sich jedes Speichern vom Bestand
+        newBilling = existingCard
+          ? { ...existingCard, size: editCardSize, charges: newCharges }
+          : { type: 'card', id: ulid(), size: editCardSize, charges: newCharges };
         break;
       }
       case 'contract': {
@@ -334,9 +346,17 @@
       // Karte „Zurücksetzen" = neue Karte → die angebrochene alte gehört in den Verlauf
       const cardReset = old?.type === 'card' && newBilling.type === 'card'
         && (old.charges?.length ?? 0) > 0 && newBilling.charges.length === 0;
-      student = typeChanged || cardReset
-        ? await switchBilling(student, newBilling)
-        : await updateStudent(student, { billing: newBilling });
+      if (cardReset && old?.type === 'card') {
+        // Vorgemerkte Karte vorhanden → die erste wird aktuell (keine Karte, die niemand gekauft hat)
+        const [q, ...rest] = old.queued ?? [];
+        student = await switchBilling(student, q
+          ? { type: 'card', id: q.id, size: q.size, boughtAt: q.boughtAt, charges: [], queued: rest }
+          : { type: 'card', id: ulid(), size: editCardSize, boughtAt: todayISO(), charges: [] });
+      } else {
+        student = typeChanged
+          ? await switchBilling(student, newBilling)
+          : await updateStudent(student, { billing: newBilling });
+      }
     }
     
     editingStudent = false;
@@ -374,21 +394,37 @@
     let msg = 'Stunde abgerechnet';
 
     if (snapBilling.type === 'card' && snapBilling.size - (snapBilling.charges?.length ?? 0) <= 0) {
-      // Karte voll → alte Karte in den Verlauf, neue gleicher Größe beginnt mit dieser Stunde
-      if (!confirm(`Karte ist voll — neue ${snapBilling.size}er Karte beginnen und diese Stunde darauf abrechnen?`)) return;
-      student = await switchBilling(student, {
-        type: 'card',
-        size: snapBilling.size,
-        charges: [{ date: todayISO(), source: 'regular' }]
-      });
-      const rem = snapBilling.size - 1;
-      msg = `Neue ${snapBilling.size}er Karte · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+      const [q, ...rest] = snapBilling.queued ?? [];
+      if (q) {
+        // Vorgemerkte Karte → ohne Rückfrage die erste zur aktuellen, diese Stunde läuft schon darauf
+        student = await switchBilling(student, {
+          type: 'card', id: q.id, size: q.size, boughtAt: q.boughtAt,
+          charges: [{ date: todayISO(), source: 'regular' }],
+          queued: rest
+        });
+        const rem = q.size - 1;
+        msg = `Neue ${q.size}er Karte begonnen · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+      } else {
+        // Karte voll → alte Karte in den Verlauf, neue gleicher Größe beginnt mit dieser Stunde
+        if (!confirm(`Karte ist voll — neue ${snapBilling.size}er Karte beginnen und diese Stunde darauf abrechnen?`)) return;
+        student = await switchBilling(student, {
+          type: 'card',
+          id: ulid(),
+          size: snapBilling.size,
+          boughtAt: todayISO(),
+          charges: [{ date: todayISO(), source: 'regular' }]
+        });
+        const rem = snapBilling.size - 1;
+        msg = `Neue ${snapBilling.size}er Karte · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+      }
     } else {
       student = await chargeLesson(student);
       const b = student.billing;
       if (b?.type === 'card') {
-        const rem = b.size - b.charges.length;
-        msg = `Abgerechnet · noch ${rem} Stunde${rem === 1 ? '' : 'n'}`;
+        const r = cardRemaining(b);
+        msg = r.queued > 0
+          ? `Abgerechnet · noch ${r.current} (+${r.queued})`
+          : `Abgerechnet · noch ${r.current} Stunde${r.current === 1 ? '' : 'n'}`;
       }
     }
 
@@ -397,6 +433,30 @@
     });
   }
   
+  function openBuyCard() {
+    if (!student || student.billing?.type !== 'card') return;
+    if (showBuyCardInput) { showBuyCardInput = false; return; }
+    buyCardSize = student.billing.size;
+    buyCardDate = todayISO();
+    showBuyCardInput = true;
+  }
+
+  async function handleBuyCard() {
+    if (!student || student.billing?.type !== 'card') return;
+    const size = Math.floor(Number(buyCardSize));
+    if (!size || size < 1 || !buyCardDate) return;
+    const snapBilling = student.billing;
+    const snapHistory = student.billingHistory;
+    const res = await buyCard(student, size, buyCardDate);
+    student = res.student;
+    showBuyCardInput = false;
+    // Begonnen wird die erste vorgemerkte Karte — nicht zwingend die eben gekaufte
+    const msg = res.started ? `${res.started.size}er Karte begonnen` : `${size}er Karte vorgemerkt`;
+    showToast(msg, async () => {
+      if (student) student = await updateStudent(student, { billing: snapBilling, billingHistory: snapHistory });
+    });
+  }
+
   // Kommende Nachholtermine (vergangene bleiben im Doc, werden aber nicht gelistet)
   const makeups = $derived(student ? upcomingMakeups(student) : []);
 
@@ -526,6 +586,44 @@
       };
     }
     return { label: 'Frei', detail: '' };
+  }
+
+  // ---- Kartenverlauf (v1.4) ----
+  // Reine Datumsangaben mittags parsen, sonst rutscht das Datum je nach Zeitzone auf den Vortag
+  function parseDay(d: string): Date {
+    return new Date(d.length === 10 ? d + 'T12:00:00' : d);
+  }
+
+  function formatDayShort(d: string): string {
+    return parseDay(d).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  function formatChargeDate(d: string): string {
+    return parseDay(d).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  /** Kopfzeile einer Karte: „gekauft 05.11.2026 · 7 von 10" bzw. „ab …" bei alten Karten ohne Kaufdatum */
+  function cardHeaderDetail(c: BillingCard): string {
+    const used = c.charges?.length ?? 0;
+    let datePart = '';
+    if (c.boughtAt) {
+      datePart = `gekauft ${formatDayShort(c.boughtAt)} · `;
+    } else {
+      const first = (c.charges ?? []).find(ch => !ch.estimated) ?? c.charges?.[0];
+      if (first) datePart = `ab ${formatDayShort(first.date)} · `;
+    }
+    return `${datePart}${used} von ${c.size}`;
+  }
+
+  /** Stunden einer Karte, neueste zuerst: „Di., 02.12.2026 · Stunde 7" */
+  function chargeLines(c: BillingCard): string[] {
+    return (c.charges ?? [])
+      .map((ch, i) => {
+        const n = `Stunde ${i + 1}`;
+        if (ch.estimated) return `${n} · nachgetragen`;
+        return `${formatChargeDate(ch.date)} · ${n}${ch.source === 'makeup' ? ' · Nachholstunde' : ''}`;
+      })
+      .reverse();
   }
 
   async function handleDeleteStudent() {
@@ -757,6 +855,14 @@
             Stunde abrechnen
           </button>
         {/if}
+        {#if student.billing?.type === 'card'}
+          <button
+            onclick={openBuyCard}
+            class="px-4 bg-surface-container-low text-on-surface font-headline font-bold py-2.5 rounded-xl active:scale-95 transition-transform text-sm shrink-0"
+          >
+            + Karte
+          </button>
+        {/if}
         <button
           onclick={() => showMakeupInput = !showMakeupInput}
           class="flex-1 bg-surface-container-low text-on-surface font-headline font-bold py-2.5 rounded-xl active:scale-95 transition-transform text-sm"
@@ -786,6 +892,30 @@
         </div>
       {/if}
 
+      {#if showBuyCardInput}
+        <div class="flex gap-2 mt-2">
+          <input
+            type="number"
+            min="1"
+            bind:value={buyCardSize}
+            aria-label="Kartengröße"
+            class="w-20 bg-surface-container-low border-none rounded-lg px-3 py-2 text-on-surface text-sm"
+          />
+          <input
+            type="date"
+            bind:value={buyCardDate}
+            aria-label="Kaufdatum"
+            class="flex-1 min-w-0 bg-surface-container-low border-none rounded-lg px-4 py-2 text-on-surface text-sm"
+          />
+          <button onclick={handleBuyCard} class="px-4 bg-primary text-on-primary rounded-lg text-sm font-bold">
+            OK
+          </button>
+          <button onclick={() => { showBuyCardInput = false; }} class="px-4 bg-surface-container-highest text-on-surface rounded-lg text-sm">
+            ✕
+          </button>
+        </div>
+      {/if}
+
       <!-- Kommende Nachholtermine -->
       {#if makeups.length > 0}
         <div class="mt-3 space-y-2">
@@ -808,15 +938,51 @@
         </div>
       {/if}
 
-      <!-- Abrechnungs-Verlauf (nur wenn es Historie gibt) -->
-      {#if student.billingHistory && student.billingHistory.length > 0}
+      <!-- Abrechnungs-Verlauf: bei Kartenschülern immer, sonst sobald es Historie gibt -->
+      {#if student.billing?.type === 'card' || (student.billingHistory && student.billingHistory.length > 0)}
+        {@const history = student.billingHistory ?? []}
+        {@const curCard = student.billing?.type === 'card' ? student.billing : null}
+        {@const queuedCards = curCard?.queued ?? []}
         <details class="mt-4">
           <summary class="text-[11px] uppercase tracking-[0.2em] text-outline font-bold cursor-pointer select-none list-none flex items-center gap-2 py-1">
             <span class="material-symbols-outlined text-sm">expand_more</span>
-            Verlauf ({student.billingHistory.length + (student.billing && student.billing.type !== 'free' ? 1 : 0)})
+            Verlauf ({queuedCards.length + history.length + (student.billing && student.billing.type !== 'free' ? 1 : 0)})
           </summary>
           <div class="mt-2 space-y-2">
-            {#if student.billing && student.billing.type !== 'free'}
+            <!-- 1. Vorgemerkte Karten, zuletzt gekaufte oben -->
+            {#each [...queuedCards].reverse() as q (q.id)}
+              <div class="flex items-center gap-3 bg-surface-container-low px-4 py-2.5 rounded-lg">
+                <div class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="border: 2px solid var(--primary);"></div>
+                <div class="min-w-0">
+                  <span class="text-sm font-semibold text-on-surface">{q.size}er Karte</span>
+                  <span class="text-xs text-outline">· gekauft {formatDayShort(q.boughtAt)} · noch nicht begonnen</span>
+                </div>
+              </div>
+            {/each}
+
+            <!-- 2. Aktuelle Abrechnung -->
+            {#if curCard}
+              {@const lines = chargeLines(curCard)}
+              <div class="bg-surface-container-low px-4 py-2.5 rounded-lg">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-2.5 h-2.5 rounded-full bg-primary flex-shrink-0"></div>
+                    <div class="min-w-0">
+                      <span class="text-sm font-semibold text-on-surface">{curCard.size}er Karte</span>
+                      <span class="text-xs text-outline">· {cardHeaderDetail(curCard)}</span>
+                    </div>
+                  </div>
+                  <span class="text-[10px] uppercase tracking-widest text-primary font-bold shrink-0">aktuell</span>
+                </div>
+                {#if lines.length > 0}
+                  <ul class="list-none mt-2 pl-5 space-y-1">
+                    {#each lines as line, li (li)}
+                      <li class="text-xs text-on-surface-variant">{line}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            {:else if student.billing && student.billing.type !== 'free'}
               {@const cur = describeBilling(student.billing, true)}
               <div class="flex items-center justify-between bg-surface-container-low px-4 py-2.5 rounded-lg">
                 <div class="flex items-center gap-3">
@@ -827,13 +993,35 @@
                 <span class="text-[10px] uppercase tracking-widest text-primary font-bold">aktuell</span>
               </div>
             {/if}
-            {#each [...student.billingHistory].reverse() as h, i (student.billingHistory.length - i)}
-              {@const past = describeBilling(h, false)}
-              <div class="flex items-center gap-3 bg-surface-container-low px-4 py-2.5 rounded-lg">
-                <div class="w-2.5 h-2.5 rounded-full border-2 border-outline-variant flex-shrink-0"></div>
-                <span class="text-sm font-semibold text-on-surface-variant">{past.label}</span>
-                <span class="text-xs text-outline">{past.detail}</span>
-              </div>
+
+            <!-- 3. Frühere Abrechnungen, neueste zuerst -->
+            {#each [...history].reverse() as h, i (history.length - i)}
+              {#if h.type === 'card'}
+                {@const lines = chargeLines(h)}
+                <details class="bg-surface-container-low px-4 py-2.5 rounded-lg">
+                  <summary class="list-none flex items-center gap-3 cursor-pointer select-none">
+                    <div class="w-2.5 h-2.5 rounded-full border-2 border-outline-variant flex-shrink-0"></div>
+                    <div class="min-w-0">
+                      <span class="text-sm font-semibold text-on-surface-variant">{h.size}er Karte</span>
+                      <span class="text-xs text-outline">· {cardHeaderDetail(h)}</span>
+                    </div>
+                  </summary>
+                  {#if lines.length > 0}
+                    <ul class="list-none mt-2 pl-5 space-y-1">
+                      {#each lines as line, li (li)}
+                        <li class="text-xs text-on-surface-variant">{line}</li>
+                      {/each}
+                    </ul>
+                  {/if}
+                </details>
+              {:else}
+                {@const past = describeBilling(h, false)}
+                <div class="flex items-center gap-3 bg-surface-container-low px-4 py-2.5 rounded-lg">
+                  <div class="w-2.5 h-2.5 rounded-full border-2 border-outline-variant flex-shrink-0"></div>
+                  <span class="text-sm font-semibold text-on-surface-variant">{past.label}</span>
+                  <span class="text-xs text-outline">{past.detail}</span>
+                </div>
+              {/if}
             {/each}
           </div>
         </details>

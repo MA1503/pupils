@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Billing } from '$lib/types';
+  import { cardRemaining } from '$lib/repo';
   
   interface Props {
     billing: Billing | undefined;
@@ -15,11 +16,11 @@
 
 {#if billing && billing.type !== 'free'}
   {#if billing.type === 'card'}
-    {@const used = billing.charges?.length || 0}
-    {@const remaining = billing.size - used}
+    {@const rem = cardRemaining(billing)}
+    {@const remaining = rem.current + rem.queued}
     {@const badgeColor = remaining <= 0 ? 'bg-error-container text-on-error-container' : remaining <= 1 ? 'bg-tertiary-container text-on-tertiary-container' : 'bg-surface-container-highest text-on-surface-variant'}
     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold {badgeColor}">
-      {billing.size}er · noch {remaining}
+      {billing.size}er · noch {rem.current}{rem.queued > 0 ? ` +${rem.queued}` : ''}
     </span>
   {:else if billing.type === 'contract'}
     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-surface-container-highest text-on-surface-variant">
