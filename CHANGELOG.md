@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.1 — 2026-12-04
+
+### Unterricht beenden: Feinschliff
+- Im Prüfschritt lässt sich jetzt auch der **Liedtitel** bearbeiten (falls dort ein Name steht), das Feld hat die volle Breite.
+- Vor dem Anonymisieren der Hinweis, vorher alle Geräte einmal mit Verbindung zu öffnen.
+- Liednotizen, die ein anderes Gerät noch offline zu einem inzwischen gelöschten Schüler geschrieben hat, werden beim nächsten Start **automatisch gelöscht**, statt unsichtbar liegen zu bleiben.
+
 ## v1.4.0 — 2026-12-04
 
 > **Vor dem Update:** In den Add-on-Einstellungen ein **Backup-Kennwort** (`backup_password`) eintragen und sicher aufbewahren — im Passwortmanager und ausgedruckt. Ohne Kennwort werden keine Sicherungen mehr erstellt. Ohne das Kennwort lassen sich vorhandene Sicherungen nicht mehr öffnen.
@@ -17,7 +24,7 @@
 - Stunden, die nachträglich über „Abgerechnet" eingetragen werden, stehen im Verlauf als „nachgetragen".
 
 ### Unterricht beenden
-- Neu im Bearbeiten-Bereich eines Schülers: **„Unterricht beenden …"**. In drei Schritten:
+- Neu im Bearbeiten-Bereich eines Schülers: **„Unterricht beenden …"**. In zwei Schritten und einer Bestätigung:
   1. Auf Wunsch eine **passwortgeschützte ZIP-Datei** mit allen Daten erstellen, zum Mitgeben. Pupils behält keine Kopie.
   2. Die **Liednotizen durchsehen** und alles entfernen, was auf die Person schließen lässt.
   3. **Anonymisieren:** Name, Termine, Abrechnung und allgemeine Notizen werden auf allen Geräten gelöscht. Die Liednotizen bleiben ohne Namen und ohne Datum in der **Bibliothek** unter „Aus früherem Unterricht".

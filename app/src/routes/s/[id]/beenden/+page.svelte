@@ -174,7 +174,7 @@
     const reviewed = buildReviewed();
     const n = reviewed.length;
     const m = reviewed.reduce((sum, s) => sum + s.notes.length, 0);
-    const msg = `${student.name} jetzt anonymisieren? Name, Termine, Abrechnung und allgemeine Notizen werden auf allen Geräten gelöscht. ${n} Lieder mit ${m} Notizen bleiben ohne Namen erhalten. Das lässt sich nicht rückgängig machen.`;
+    const msg = `${student.name} jetzt anonymisieren? Name, Termine, Abrechnung und allgemeine Notizen werden auf allen Geräten gelöscht. ${n} Lieder mit ${m} Notizen bleiben ohne Namen erhalten. Das lässt sich nicht rückgängig machen.\n\nWichtig: Vorher alle anderen Geräte mit der App einmal mit Verbindung öffnen. Eine Änderung, die ein Gerät noch offline gespeichert hat, kann den Schüler sonst zurückholen.`;
     if (!confirm(msg)) return;
     await runAnonymize(reviewed);
   }
@@ -303,7 +303,7 @@
         <div class="bg-surface-container-highest p-6 rounded-xl space-y-2">
           <p class="text-[10px] uppercase tracking-widest text-outline font-bold">Schritt 2 von 2 · Liednotizen prüfen</p>
           <p class="text-sm text-on-surface leading-relaxed">
-            Diese Notizen bleiben ohne Namen und ohne Datum in der Bibliothek. Bitte alles entfernen, was auf {student.name} schließen lässt (Namen, Orte, Persönliches, Gesundheit).
+            Diese Notizen bleiben ohne Namen und ohne Datum in der Bibliothek. Bitte alles entfernen, was auf {student.name} schließen lässt (Namen, Orte, Persönliches, Gesundheit) — auch im Liedtitel.
           </p>
           <p class="text-xs text-outline">Allgemeine Notizen, Termine und Abrechnung werden gelöscht.</p>
         </div>
@@ -314,19 +314,21 @@
           {#each review as song, si (song.anonId)}
             {#if !song.discarded && song.notes.some(n => !n.discarded)}
               <div class="bg-surface-container-highest p-5 rounded-xl space-y-4" data-review-song>
-                <div class="flex items-center justify-between gap-3">
+                <div class="space-y-2">
                   <input
                     bind:value={review[si].title}
                     aria-label="Liedtitel"
-                    class="font-headline font-bold text-on-surface min-w-0 flex-1 bg-surface-container-low border-none rounded-lg px-3 py-1.5"
+                    class="w-full font-headline font-bold text-on-surface bg-surface-container-low border-none rounded-lg px-3 py-2"
                   />
-                  <button
-                    type="button"
-                    onclick={() => discardSong(si)}
-                    class="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-surface-container-low text-error-dim"
-                  >
-                    Ganzes Lied verwerfen
-                  </button>
+                  <div class="flex justify-end">
+                    <button
+                      type="button"
+                      onclick={() => discardSong(si)}
+                      class="px-3 py-1.5 rounded-lg text-xs font-bold bg-surface-container-low text-error-dim"
+                    >
+                      Ganzes Lied verwerfen
+                    </button>
+                  </div>
                 </div>
                 {#each song.notes as note, ni}
                   {#if !note.discarded}
@@ -365,6 +367,7 @@
           <div class="p-4 rounded-xl bg-error-container text-on-error-container space-y-3">
             <p class="font-headline font-bold text-sm">Anonymisieren fehlgeschlagen</p>
             <p class="text-sm">{runError}</p>
+            <p class="text-sm">Bitte auf dieser Seite bleiben und „Erneut versuchen" tippen — sonst können die Notizen doppelt in der Bibliothek landen.</p>
             <button
               onclick={retry}
               disabled={running}

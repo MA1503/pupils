@@ -20,3 +20,6 @@ stack/.env
 /archive/
 /task.md
 /TASK.md
+
+# ZIP-Dateien im Repo-Root (z. B. heruntergeladene Backups) nie committen
+/*.zip

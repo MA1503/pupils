@@ -6,7 +6,7 @@
   import { loadConfig, startSync, onSyncStatus, getLocal, testConnection, compactLocal } from '$lib/db';
   import { syncStatus } from '$lib/stores';
   import { loadSettings, fetchAndStoreHolidays } from '$lib/holidays';
-  import { listStudents, updateStudent, listSongs, listEntries, archiveSong } from '$lib/repo';
+  import { listStudents, updateStudent, listSongs, listEntries, archiveSong, cleanupOrphans } from '$lib/repo';
   import { parseSlotToSchedule, todayISO } from '$lib/date';
   import '../app.css';
 
@@ -139,6 +139,14 @@
       await applyScheduledPauses();
     } catch (e) {
       console.error('Geplante Pausen konnten nicht angewendet werden:', e);
+    }
+
+    // Songs/Notizen gelöschter Schüler, die später per Sync von einem anderen Gerät kamen
+    try {
+      const n = await cleanupOrphans();
+      if (n > 0) console.log(`[cleanup] ${n} verwaiste Dokumente gelöscht`);
+    } catch (e) {
+      console.error('Aufräumen verwaister Notizen fehlgeschlagen:', e);
     }
 
     // Holiday fetch

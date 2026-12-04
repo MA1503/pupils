@@ -178,6 +178,7 @@ input, textarea {
 .items-end { align-items: flex-end; }
 .justify-center { justify-content: center; }
 .justify-between { justify-content: space-between; }
+.justify-end { justify-content: flex-end; }
 .justify-around { justify-content: space-around; }
 
 .flex-1 { flex: 1; }

@@ -355,6 +355,50 @@ export async function deleteStudentCascade(student: Student): Promise<void> {
   await getLocal().bulkDocs(toDelete);
 }
 
+/**
+ * Räumt Songs und Einträge auf, deren Schüler gelöscht ist (v1.4.1).
+ * Fall: Ein zweites Gerät hat offline noch eine Notiz geschrieben, während der Schüler
+ * auf einem anderen Gerät anonymisiert wurde — die Notiz kommt später per Sync und hinge sonst
+ * unsichtbar, mit Datum, für immer in Datenbank und Backups.
+ * Nur bei reason „deleted" löschen, nie bei „missing": Während der Erstsynchronisierung
+ * kann ein Song vor seinem Schüler ankommen.
+ */
+export async function cleanupOrphans(): Promise<number> {
+  const db = getLocal();
+  const status = new Map<string, boolean>(); // studentId → gelöscht?
+
+  async function isDeleted(sid: string): Promise<boolean> {
+    if (status.has(sid)) return status.get(sid)!;
+    let deleted = false;
+    try {
+      await db.get(sid);
+    } catch (e) {
+      const err = e as { status?: number; reason?: string };
+      deleted = err.status === 404 && err.reason === 'deleted';
+    }
+    status.set(sid, deleted);
+    return deleted;
+  }
+
+  const dels: Deletion[] = [];
+  function addRow(row: { id: string; value: { rev: string }; doc?: { _conflicts?: string[] } | null }) {
+    dels.push({ _id: row.id, _rev: row.value.rev, _deleted: true });
+    for (const c of row.doc?._conflicts ?? []) dels.push({ _id: row.id, _rev: c, _deleted: true });
+  }
+
+  const songs = await db.allDocs<Song>({ startkey: 'song:', endkey: 'song:\ufff0', include_docs: true, conflicts: true });
+  for (const row of songs.rows) {
+    if (row.doc?.studentId && (await isDeleted(row.doc.studentId))) addRow(row);
+  }
+  const entries = await db.allDocs<Entry>({ startkey: 'entry:', endkey: 'entry:\ufff0', include_docs: true, conflicts: true });
+  for (const row of entries.rows) {
+    if (row.doc?.studentId && (await isDeleted(row.doc.studentId))) addRow(row);
+  }
+
+  if (dels.length > 0) await db.bulkDocs(dels);
+  return dels.length;
+}
+
 // ---- Unterricht beenden (v1.4, Teil C) ----
 
 /** Ohne _rev/_conflicts — die Datei soll keine Datenbank-Interna enthalten */
