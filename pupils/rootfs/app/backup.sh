@@ -184,6 +184,7 @@ fi
 # Überlebender die Sperre nicht festhält. stdin zu: nie auf Eingabe warten.
 filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
   local limit="$3"
+  # rclone meldet jede kopierte/gelöschte Datei und jede Minute den Stand.
   # Lebenszeichen alle 5 Min., damit im Log sichtbar ist, ab wann es hängt
   # (sleep im Hintergrund + wait, damit kill auch den sleep beendet — sonst
   # hielte er die Log-Pipe bis zu 5 Min. offen)
@@ -197,6 +198,8 @@ filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
   ) 9>&- &
   BEAT_PID=$!
   local rc=0
+  # Die CLI überschreibt ihr Log, ohne es zu kürzen → vorher leeren, sonst Reste alter Läufe
+  { : > /data/filen-cli/logs/latest.log; } 2>/dev/null || true   # fehlt logs/ → still
   # Im Hintergrund + wait: so unterbricht ein SIGTERM sofort (sonst erst nach Filen)
   timeout --kill-after=60 "${limit}" \
     filen \
@@ -204,7 +207,9 @@ filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
       --password "${FILEN_PASSWORD}" \
       --config-dir /data/filen-cli \
       --skip-update \
-      rclone sync "$1" "$2" </dev/null 9>&- 2>&1 &
+      rclone sync "$1" "$2" \
+        --log-level INFO --stats 1m --stats-one-line \
+        </dev/null 9>&- 2>&1 &
   FILEN_PID=$!
   wait "${FILEN_PID}" || rc=$?
   FILEN_PID=""

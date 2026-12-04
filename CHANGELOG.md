@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.4 — 2026-12-05
+
+### Backup: ausführlicheres Protokoll
+- Das Protokoll unter „Letztes Backup" zeigt jetzt jede zu Filen hochgeladene und dort gelöschte Datei sowie jede Minute den Fortschritt.
+
 ## v1.4.3 — 2026-12-04
 
 ### Backup: genauere Fehlersuche
