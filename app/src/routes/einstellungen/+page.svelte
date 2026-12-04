@@ -5,7 +5,8 @@
   import { BUNDESLAENDER, loadSettings, saveSettings, fetchAndStoreHolidays, listHolidays, addManualHoliday, removeHoliday } from '$lib/holidays';
   import { getISOWeek, weekParity } from '$lib/date';
   import { version } from '$app/environment';
-  import type { PupilsConfig, Holiday, AppSettings } from '$lib/types';
+  import { listStudents, restoreStudentFromExport } from '$lib/repo';
+  import type { PupilsConfig, Holiday, AppSettings, StudentExport } from '$lib/types';
 
   let config = $state<PupilsConfig | null>(null);
   let backupRunning = $state(false);
@@ -14,6 +15,13 @@
   let importRunning = $state(false);
   let importResult = $state<{ ok: boolean; log: string } | null>(null);
   let importInput = $state<HTMLInputElement | null>(null);
+
+  // Schüler aus Datei wiederherstellen (v1.4)
+  let showRestore = $state(false);
+  let restoreFile = $state<File | null>(null);
+  let restorePassword = $state('');
+  let restoreRunning = $state(false);
+  let restoreResult = $state<{ ok: boolean; log: string } | null>(null);
 
   let settings = $state<AppSettings>({ _id: 'settings:app', type: 'settings' });
   let holidays = $state<Holiday[]>([]);
@@ -113,6 +121,69 @@
       importRunning = false;
       // Zurücksetzen, damit dieselbe Datei erneut gewählt werden kann
       if (importInput) importInput.value = '';
+    }
+  }
+
+  function fileToBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result ?? '');
+        resolve(url.slice(url.indexOf(',') + 1));
+      };
+      reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function restoreStudent() {
+    if (!config || !restoreFile || !restorePassword) return;
+    restoreRunning = true;
+    restoreResult = null;
+    try {
+      const zipBase64 = await fileToBase64(restoreFile);
+      const res = await fetch('/api/unpack', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Basic ' + btoa(`${config.user}:${config.pass}`),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ password: restorePassword, zipBase64 }),
+        signal: AbortSignal.timeout(120_000)
+      });
+      if (!res.ok) {
+        const msg = (await res.text().catch(() => '')).trim();
+        restoreResult = {
+          ok: false,
+          log: res.status === 401 ? 'Nicht angemeldet — bitte Verbindung prüfen.'
+            : msg && res.status !== 404 && msg.length < 300 ? msg
+            : `Server-Fehler (${res.status})`
+        };
+        return;
+      }
+      let exp: StudentExport;
+      try {
+        exp = await res.json();
+      } catch {
+        restoreResult = { ok: false, log: 'Keine gültige Pupils-Exportdatei.' };
+        return;
+      }
+      const name = typeof exp?.student?.name === 'string' ? exp.student.name : '';
+      if (name) {
+        const existing = await listStudents(true);
+        const norm = name.trim().toLowerCase();
+        if (existing.some(s => s.name.trim().toLowerCase() === norm) &&
+            !confirm(`Es gibt schon einen Schüler ${name}. Trotzdem als zusätzlichen Schüler anlegen?`)) {
+          return;
+        }
+      }
+      const student = await restoreStudentFromExport(exp);
+      restorePassword = '';
+      goto(`/s/${student._id}`);
+    } catch (e) {
+      restoreResult = { ok: false, log: `Fehler: ${e instanceof Error ? e.message : String(e)}` };
+    } finally {
+      restoreRunning = false;
     }
   }
 
@@ -394,6 +465,56 @@
     <div class="mt-4 p-4 rounded-xl {importResult.ok ? 'bg-primary/10 text-primary' : 'bg-error-container text-on-error-container'}">
       <p class="font-headline font-bold text-sm mb-2">{importResult.ok ? 'Import abgeschlossen' : 'Import fehlgeschlagen'}</p>
       <pre class="text-xs font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{importResult.log}</pre>
+    </div>
+  {/if}
+
+  <!-- Schüler aus Datei wiederherstellen (v1.4) -->
+  <button
+    onclick={() => { showRestore = !showRestore; restoreResult = null; }}
+    class="w-full mt-4 py-4 bg-surface-container-highest text-on-surface font-headline font-bold rounded-xl active:scale-95 transition-transform"
+  >
+    Schüler aus Datei wiederherstellen
+  </button>
+
+  {#if showRestore}
+    <div class="mt-3 bg-surface-container-highest p-4 rounded-xl space-y-3">
+      <p class="text-xs text-outline">
+        Die ZIP-Datei, die beim Beenden des Unterrichts erstellt wurde, und ihr Kennwort.
+      </p>
+      <div>
+        <label for="restore-file" class="block text-[10px] uppercase tracking-widest text-outline font-bold mb-1">Datei (.zip)</label>
+        <input
+          id="restore-file"
+          type="file"
+          accept=".zip,application/zip"
+          onchange={(e) => { restoreFile = (e.target as HTMLInputElement).files?.[0] ?? null; restoreResult = null; }}
+          class="w-full text-sm text-on-surface-variant"
+        />
+      </div>
+      <div>
+        <label for="restore-pw" class="block text-[10px] uppercase tracking-widest text-outline font-bold mb-1">Kennwort</label>
+        <input
+          id="restore-pw"
+          type="password"
+          autocomplete="off"
+          bind:value={restorePassword}
+          class="w-full bg-surface-container-low border-none rounded-lg px-4 py-3 text-on-surface"
+        />
+      </div>
+      <button
+        onclick={restoreStudent}
+        disabled={restoreRunning || !restoreFile || !restorePassword}
+        class="w-full py-3 bg-primary text-on-primary font-headline font-bold rounded-xl active:scale-95 transition-transform disabled:opacity-50"
+      >
+        {restoreRunning ? 'Wird wiederhergestellt…' : 'Wiederherstellen'}
+      </button>
+    </div>
+  {/if}
+
+  {#if restoreResult}
+    <div class="mt-4 p-4 rounded-xl {restoreResult.ok ? 'bg-primary/10 text-primary' : 'bg-error-container text-on-error-container'}">
+      <p class="font-headline font-bold text-sm mb-2">{restoreResult.ok ? 'Wiederhergestellt' : 'Wiederherstellen fehlgeschlagen'}</p>
+      <pre class="text-xs font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">{restoreResult.log}</pre>
     </div>
   {/if}
 </div>

@@ -123,3 +123,21 @@ export type AppSettings = {
   holidaysFetchResult?: 'ok' | 'error';
   holidaysCount?: { public: number; school: number };
 };
+
+/** Anonymisierte Liednotizen nach Unterrichtsende (v1.4) — bewusst ohne Datum, Namen oder studentId */
+export type AnonSong = {
+  _id: string;          // "anon:<randomId>" — kein Schüler-, kein Zeitbezug
+  _rev?: string;
+  type: 'anonSong';
+  title: string;
+  notes: Array<{ text: string; remark?: string }>;   // ohne Datum
+};
+
+/** Schülerdatei zum Mitgeben (v1.4, Teil C/D) */
+export type StudentExport = {
+  format: 'pupils-student-export';
+  version: 1;
+  exportedAt: string;
+  student: Omit<Student, '_rev'>;
+  songs: Array<Omit<Song, '_rev'> & { entries: Array<Omit<Entry, '_rev'>> }>;
+};

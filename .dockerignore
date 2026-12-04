@@ -1,0 +1,8 @@
+# Build-Kontext ist das Repo-Root — nur was das Dockerfile braucht
+.git
+*.zip
+app/node_modules
+app/build
+app/.svelte-kit
+archive
+stack

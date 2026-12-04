@@ -52,9 +52,9 @@ export function clearConfig() {
 }
 
 // --------------- Sync starten/stoppen ---------------
-export function startSync(remoteUrl: string, user: string, pass: string) {
-  stopSync();
-  const remote = new PouchDB(remoteUrl, {
+/** Remote-DB mit Basic-Auth — gemeinsam für startSync und pushToServer */
+function createRemote(remoteUrl: string, user: string, pass: string): PouchDB.Database {
+  return new PouchDB(remoteUrl, {
     fetch: (url, opts) => {
       const options = opts ?? {};
       const headers = new Headers(options.headers as HeadersInit | undefined);
@@ -62,6 +62,11 @@ export function startSync(remoteUrl: string, user: string, pass: string) {
       return fetch(url as RequestInfo, { ...options, headers });
     }
   });
+}
+
+export function startSync(remoteUrl: string, user: string, pass: string) {
+  stopSync();
+  const remote = createRemote(remoteUrl, user, pass);
 
   syncHandler = getLocal()
     .sync(remote, { live: true, retry: true })
@@ -69,6 +74,33 @@ export function startSync(remoteUrl: string, user: string, pass: string) {
     .on('paused',  (e) => emit(e ? 'error' : 'paused', e))
     .on('denied',  (e) => emit('denied', e))
     .on('error',   (e) => emit('error', e));
+}
+
+/**
+ * Einmalige Replikation lokal → Server (z. B. nach dem Anonymisieren, bevor der Server kompaktiert).
+ * true bei Erfolg; false bei Fehler, Timeout oder fehlender Konfiguration.
+ */
+export async function pushToServer(timeoutMs = 30000): Promise<boolean> {
+  const cfg = loadConfig();
+  if (!cfg) return false;
+  let rep: PouchDB.Replication.Replication<object> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const remote = createRemote(cfg.url, cfg.user, cfg.pass);
+    rep = getLocal().replicate.to(remote);
+    const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
+    const result = await Promise.race([rep.then(r => r), timeout]);
+    if (result === 'timeout') {
+      rep.cancel();
+      return false;
+    }
+    // Einzelne abgelehnte Dokumente (doc_write_failures) zählen als Fehler
+    return result.ok !== false && !(result.doc_write_failures > 0);
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function stopSync() {

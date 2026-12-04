@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.4.0 — 2026-12-04
+
+> **Vor dem Update:** In den Add-on-Einstellungen ein **Backup-Kennwort** (`backup_password`) eintragen und sicher aufbewahren — im Passwortmanager und ausgedruckt. Ohne Kennwort werden keine Sicherungen mehr erstellt. Ohne das Kennwort lassen sich vorhandene Sicherungen nicht mehr öffnen.
+
+### Sicherungen sind jetzt verschlüsselt
+- Jede Sicherung wird **vor dem Hochladen verschlüsselt** (7-Zip, AES-256). Im Notfall lässt sie sich auf jedem PC mit 7-Zip und dem Backup-Kennwort öffnen.
+- Bei Filen liegt jetzt genau das, was auch lokal liegt: Sicherungen, die älter als 30 Tage sind, werden **auch dort gelöscht**. Die alten, unverschlüsselten Sicherungen bei Filen verschwinden beim ersten Lauf.
+- Das erste Backup nach dem Update dauert länger, weil alle alten Sicherungen verschlüsselt werden. Wenn „Backup jetzt starten" abbricht: die nächtliche Sicherung abwarten.
+- Neu und optional: die Home-Assistant-Sicherungen ebenfalls zu Filen spiegeln (`mirror_ha_backups`).
+- Eine rote Leiste warnt, wenn noch ein Vorgabe-Passwort (`changeme`) gesetzt ist oder das Backup-Kennwort fehlt.
+
+### Stundenkarten: Verlauf und „+ Karte"
+- Bei jedem Kartenschüler steht jetzt ein **Verlauf**: wann die Karte gekauft wurde und jede abgerechnete Stunde mit Datum. Frühere Karten sind eingeklappt darunter.
+- Neuer Knopf **„+ Karte"**: Kauft jemand eine neue Karte, bevor die alte leer ist, wird sie vorgemerkt. Erst werden die restlichen Stunden der alten Karte abgerechnet, dann geht es automatisch auf der neuen weiter. Das Kärtchen zeigt dann z. B. „10er · noch 2 +10".
+- Stunden, die nachträglich über „Abgerechnet" eingetragen werden, stehen im Verlauf als „nachgetragen".
+
+### Unterricht beenden
+- Neu im Bearbeiten-Bereich eines Schülers: **„Unterricht beenden …"**. In drei Schritten:
+  1. Auf Wunsch eine **passwortgeschützte ZIP-Datei** mit allen Daten erstellen, zum Mitgeben. Pupils behält keine Kopie.
+  2. Die **Liednotizen durchsehen** und alles entfernen, was auf die Person schließen lässt.
+  3. **Anonymisieren:** Name, Termine, Abrechnung und allgemeine Notizen werden auf allen Geräten gelöscht. Die Liednotizen bleiben ohne Namen und ohne Datum in der **Bibliothek** unter „Aus früherem Unterricht".
+- Fängt jemand wieder an: In den Einstellungen **„Schüler aus Datei wiederherstellen"**, die ZIP-Datei und das Kennwort angeben, und alles ist wieder da.
+- Beim Löschen werden jetzt auch ältere Fassungen auf Server und Geräten aufgeräumt, damit nichts davon übrig bleibt.
+
 ## v1.3.1 — 2026-09-30
 
 ### Repertoire: „weitere" klappt wieder auf

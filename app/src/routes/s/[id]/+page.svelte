@@ -783,6 +783,16 @@
             </div>
           {/if}
 
+          <div class="border-t border-outline-variant/30 pt-3 flex items-center justify-between gap-3">
+            <p class="text-xs text-outline">Datei mitgeben, Liednotizen anonym behalten, alles andere löschen.</p>
+            <a
+              href="/s/{student._id}/beenden"
+              class="flex-shrink-0 px-4 py-2 rounded-xl font-headline font-bold text-sm bg-surface-container-highest text-on-surface-variant border border-outline-variant/30 active:scale-95 transition-all"
+            >
+              Unterricht beenden …
+            </a>
+          </div>
+
           {#if student.archived}
             <div class="border-t border-outline-variant/30 pt-3 flex items-center justify-between gap-3">
               <p class="text-xs text-outline">Löscht den Schüler mit allen Songs und Notizen — überall.</p>

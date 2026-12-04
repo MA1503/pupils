@@ -1,22 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listAllSongs, listStudents } from '$lib/repo';
-  import type { Song, Student } from '$lib/types';
+  import { listAllSongs, listStudents, listAnonSongs, deleteAnonSong } from '$lib/repo';
+  import type { Song, Student, AnonSong } from '$lib/types';
+
+  type Group = { items: Array<{song: Song; student: Student}>; anon: AnonSong[] };
 
   let songs = $state<Song[]>([]);
+  let anonSongs = $state<AnonSong[]>([]);
   let studentMap = $state<Map<string, Student>>(new Map());
   let loading = $state(true);
   let query = $state('');
   
   // Group songs by normalized title
   const groupedSongs = $derived(() => {
-    const groups = new Map<string, Array<{song: Song; student: Student}>>();
+    const groups = new Map<string, Group>();
+    const q = query.toLowerCase().trim();
     
     const filtered = query.trim() === ''
       ? songs
       : songs.filter(s => {
       const student = studentMap.get(s.studentId);
-          const q = query.toLowerCase().trim();
           return s.title.toLowerCase().includes(q) ||
             (student?.name.toLowerCase().includes(q) ?? false);
         });
@@ -29,9 +32,19 @@
       const normalized = song.title.toLowerCase().trim();
       
       if (!groups.has(normalized)) {
-        groups.set(normalized, []);
+        groups.set(normalized, { items: [], anon: [] });
       }
-      groups.get(normalized)!.push({ song, student });
+      groups.get(normalized)!.items.push({ song, student });
+    }
+
+    // Anonymisierte Notizen (Unterricht beendet) — nur über den Titel auffindbar
+    for (const a of anonSongs) {
+      if (q !== '' && !a.title.toLowerCase().includes(q)) continue;
+      const normalized = a.title.toLowerCase().trim();
+      if (!groups.has(normalized)) {
+        groups.set(normalized, { items: [], anon: [] });
+      }
+      groups.get(normalized)!.anon.push(a);
     }
     
     // Sort by title
@@ -41,11 +54,18 @@
   const groups = $derived(groupedSongs());
 
   onMount(async () => {
-    const [allSongs, allStudents] = await Promise.all([listAllSongs(), listStudents(true)]);
+    const [allSongs, allStudents, allAnon] = await Promise.all([listAllSongs(), listStudents(true), listAnonSongs()]);
     studentMap = new Map(allStudents.map(s => [s._id, s]));
     songs = allSongs;
+    anonSongs = allAnon;
     loading = false;
   });
+
+  async function removeAnon(a: AnonSong) {
+    if (!confirm(`Notizen aus früherem Unterricht zu „${a.title}" löschen?`)) return;
+    await deleteAnonSong(a);
+    anonSongs = anonSongs.filter(x => x._id !== a._id);
+  }
 
   function songUlid(song: Song): string {
     return song._id.split(':')[2];
@@ -74,13 +94,16 @@
       <p class="text-center text-outline-variant py-8">Noch keine Songs in der Bibliothek.</p>
     {:else}
       <div class="space-y-4">
-        {#each groups as [normalizedTitle, items] (normalizedTitle)}
-          {@const displayTitle = items[0].song.title}
+        {#each groups as [normalizedTitle, group] (normalizedTitle)}
+          {@const items = group.items}
+          {@const displayTitle = items[0]?.song.title ?? group.anon[0]?.title ?? ''}
           <details class="bg-surface-container-highest rounded-xl overflow-hidden">
             <summary class="p-6 flex items-center justify-between cursor-pointer select-none list-none">
               <div>
                 <p class="font-headline font-bold text-on-surface">{displayTitle}</p>
-                <p class="text-xs text-outline mt-0.5">{items.length} Schüler</p>
+                <p class="text-xs text-outline mt-0.5">
+                  {items.length > 0 ? `${items.length} Schüler` : ''}{items.length > 0 && group.anon.length > 0 ? ' · ' : ''}{group.anon.length > 0 ? 'aus früherem Unterricht' : ''}
+                </p>
               </div>
               <span class="material-symbols-outlined text-outline-variant">expand_more</span>
             </summary>
@@ -93,6 +116,36 @@
                   <span class="font-headline font-bold text-on-surface">{student.name}</span>
                   <span class="material-symbols-outlined text-outline-variant">chevron_right</span>
                 </a>
+              {/each}
+              {#each group.anon as a (a._id)}
+                <div class="bg-surface-container-low rounded-xl" data-anon-block>
+                  <details>
+                    <summary class="p-4 flex items-center justify-between cursor-pointer select-none list-none">
+                      <span class="text-sm text-on-surface-variant">Aus früherem Unterricht · {a.notes.length} {a.notes.length === 1 ? 'Notiz' : 'Notizen'}</span>
+                      <span class="material-symbols-outlined text-outline-variant">expand_more</span>
+                    </summary>
+                    <div class="px-4 pb-4 space-y-3">
+                      {#each a.notes as note, i (i)}
+                        <div class="border-b border-outline-variant/20 pb-3">
+                          <p class="text-sm text-on-surface whitespace-pre-wrap leading-relaxed">{note.text}</p>
+                          {#if note.remark}
+                            <p class="text-xs text-outline mt-1 whitespace-pre-wrap">{note.remark}</p>
+                          {/if}
+                        </div>
+                      {/each}
+                      <div class="flex justify-end">
+                        <button
+                          type="button"
+                          onclick={() => removeAnon(a)}
+                          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold text-error-dim hover:bg-surface-container-highest transition-colors"
+                        >
+                          <span class="material-symbols-outlined text-[18px]">delete</span>
+                          Löschen
+                        </button>
+                      </div>
+                    </div>
+                  </details>
+                </div>
               {/each}
             </div>
           </details>
