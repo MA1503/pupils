@@ -41,6 +41,7 @@ fi
 
 # --- CouchDB Konfiguration ---
 mkdir -p /data/couchdb-data /data/backups /data/filen-cli
+chmod 700 /data/filen-cli   # Filen-Login/rclone-Config: nur für root
 
 mkdir -p /opt/couchdb/etc/local.d
 cat > /opt/couchdb/etc/local.d/local.ini << EOF

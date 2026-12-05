@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.6 — 2026-12-05
+
+### Backup: Filen-Werkzeug aktualisiert
+- Das Filen-Werkzeug im Add-on ist auf Version 0.3.1 aktualisiert. Damit klappt das endgültige Löschen alter Sicherungen bei Filen. In 1.4.5 scheiterte es an einer Rückfrage, die ohne Bildschirm niemand beantworten konnte.
+- Für Uploads nutzt das Werkzeug jetzt das offizielle rclone statt einer Filen-eigenen Variante.
+- Das Filen-Passwort wird intern nicht mehr als Befehlszeile übergeben und ist damit für andere Prozesse nicht mehr sichtbar.
+
 ## v1.4.5 — 2026-12-05
 
 ### Backup: Löschen bei Filen repariert

@@ -188,12 +188,15 @@ filen_run() {   # $1 Zeitlimit, Rest: Filen-Befehl
   shift
   # Die CLI überschreibt ihr Log, ohne es zu kürzen → vorher leeren, sonst Reste alter Läufe
   { : > /data/filen-cli/logs/latest.log; } 2>/dev/null || true   # fehlt logs/ → still
+  # Zugangsdaten per Umgebung (nicht in der Prozessliste); --yes beantwortet
+  # Bestätigungen wie bei „rm -p", --no-input lässt jede andere Rückfrage sofort
+  # scheitern (Exit 2) statt zu warten.
+  FILEN_CLI_EMAIL="${FILEN_EMAIL}" FILEN_CLI_PASSWORD="${FILEN_PASSWORD}" \
   timeout --kill-after=60 "${limit}" \
     filen \
-      --email "${FILEN_EMAIL}" \
-      --password "${FILEN_PASSWORD}" \
       --config-dir /data/filen-cli \
       --skip-update \
+      --yes --no-input \
       "$@" \
       </dev/null 9>&- 2>&1 &
   FILEN_PID=$!
