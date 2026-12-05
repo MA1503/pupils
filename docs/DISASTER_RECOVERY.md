@@ -48,6 +48,8 @@ Alle drei **im Passwortmanager und ausgedruckt im Ordner** aufbewahren. Geht ein
 
 In der App unter **Einstellungen → Letztes Backup** stehen der Stand und das Protokoll des letzten Laufs, egal ob nachts oder von Hand gestartet. Auf dem Server liegt es als `/data/backup-last.log` im Add-on. Ein Filen-Upload, der nicht antwortet, wird nach 30 Minuten abgebrochen und als Fehler gemeldet. Für das Spiegeln der Home-Assistant-Sicherungen (`mirror_ha_backups`) gelten 6 Stunden. Passt eine sehr große HA-Sicherung bei langsamem Upload nicht hinein, scheitert das Spiegeln jede Nacht. Dann die Option ausschalten oder ältere HA-Sicherungen löschen.
 
+Bei Filen liegen die Pupils-Sicherungen der letzten 30 Tage, auch wenn der lokale Ordner leer ist (z. B. nach einer Wiederherstellung). Was laut Dateiname älter als 30 Tage ist, löscht das Backup bei Filen **endgültig** (nicht in den Papierkorb). Andere Dateien im Filen-Ordner fasst es nicht an. Gespiegelte HA-Sicherungen werden bei Filen gelöscht, sobald HA sie lokal löscht, aber nie die letzte.
+
 ## Szenario C: filen.io nicht verfügbar oder Account verloren
 
 **Datenverlust: keiner** — das Handy hat die vollständige DB in IndexedDB

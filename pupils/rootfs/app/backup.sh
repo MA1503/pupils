@@ -169,7 +169,7 @@ if [[ -n "${STRAY}" ]]; then
   exit 1
 fi
 
-# --- 9. Upload: sync ohne Filter (löscht bei Filen, was lokal weg ist) ---
+# --- 9. Upload: hochladen, dann bei Filen löschen, was lokal weg ist (siehe mirror_to_filen) ---
 if [[ -z "${FILEN_EMAIL}" ]] || [[ -z "${FILEN_PASSWORD}" ]]; then
   echo "Upload: übersprungen (keine Filen-Zugangsdaten gesetzt)"
   if [[ "${MIRROR_HA_BACKUPS}" == "true" ]]; then
@@ -182,12 +182,29 @@ fi
 # Filen-Aufruf mit Zeitlimit. timeout beendet die ganze Prozessgruppe
 # (auch den rclone-Kindprozess); fd 9 wird nicht vererbt, damit ein
 # Überlebender die Sperre nicht festhält. stdin zu: nie auf Eingabe warten.
-filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
-  local limit="$3"
-  # rclone meldet jede kopierte/gelöschte Datei und jede Minute den Stand.
-  # Lebenszeichen alle 5 Min., damit im Log sichtbar ist, ab wann es hängt
-  # (sleep im Hintergrund + wait, damit kill auch den sleep beendet — sonst
-  # hielte er die Log-Pipe bis zu 5 Min. offen)
+# Im Hintergrund + wait: so unterbricht ein SIGTERM sofort (sonst erst nach Filen).
+filen_run() {   # $1 Zeitlimit, Rest: Filen-Befehl
+  local limit="$1" rc=0
+  shift
+  # Die CLI überschreibt ihr Log, ohne es zu kürzen → vorher leeren, sonst Reste alter Läufe
+  { : > /data/filen-cli/logs/latest.log; } 2>/dev/null || true   # fehlt logs/ → still
+  timeout --kill-after=60 "${limit}" \
+    filen \
+      --email "${FILEN_EMAIL}" \
+      --password "${FILEN_PASSWORD}" \
+      --config-dir /data/filen-cli \
+      --skip-update \
+      "$@" \
+      </dev/null 9>&- 2>&1 &
+  FILEN_PID=$!
+  wait "${FILEN_PID}" || rc=$?
+  FILEN_PID=""
+  return "${rc}"
+}
+# Lebenszeichen alle 5 Min., damit im Log sichtbar ist, ab wann es hängt
+# (sleep im Hintergrund + wait, damit kill auch den sleep beendet — sonst
+# hielte er die Log-Pipe bis zu 5 Min. offen)
+heartbeat_start() {
   ( sp=""; trap '[[ -n "${sp}" ]] && kill "${sp}" 2>/dev/null; exit 0' TERM
     n=0
     while :; do
@@ -197,26 +214,11 @@ filen_sync() {   # $1 Quelle, $2 Ziel, $3 Zeitlimit
     done
   ) 9>&- &
   BEAT_PID=$!
-  local rc=0
-  # Die CLI überschreibt ihr Log, ohne es zu kürzen → vorher leeren, sonst Reste alter Läufe
-  { : > /data/filen-cli/logs/latest.log; } 2>/dev/null || true   # fehlt logs/ → still
-  # Im Hintergrund + wait: so unterbricht ein SIGTERM sofort (sonst erst nach Filen)
-  timeout --kill-after=60 "${limit}" \
-    filen \
-      --email "${FILEN_EMAIL}" \
-      --password "${FILEN_PASSWORD}" \
-      --config-dir /data/filen-cli \
-      --skip-update \
-      rclone sync "$1" "$2" \
-        --log-level INFO --stats 1m --stats-one-line \
-        </dev/null 9>&- 2>&1 &
-  FILEN_PID=$!
-  wait "${FILEN_PID}" || rc=$?
-  FILEN_PID=""
+}
+heartbeat_stop() {
   kill "${BEAT_PID}" 2>/dev/null || true
   wait "${BEAT_PID}" 2>/dev/null || true
   BEAT_PID=""
-  return "${rc}"
 }
 filen_error() {
   local what="$1" code="$2" limit="$3"
@@ -245,14 +247,92 @@ filen_log_tail() {
   echo "--- Ende Filen-Protokoll ---"
 }
 
-echo "Upload: startet → ${FILEN_REMOTE_DIR} ($(date -u +%H:%M:%SZ), Zeitlimit ${FILEN_TIMEOUT})"
-FILEN_OUT=0
-filen_sync "${BACKUP_DIR}/" "filen:${FILEN_REMOTE_DIR}" "${FILEN_TIMEOUT}" || FILEN_OUT=$?
-if [[ "${FILEN_OUT}" -ne 0 ]]; then
-  filen_error "Filen-Upload" "${FILEN_OUT}" "${FILEN_TIMEOUT}"
-  exit 1
-fi
-echo "Upload: OK → ${FILEN_REMOTE_DIR}"
+# Ordner zu Filen spiegeln. Nicht mit „rclone sync": Löschen über filen-rclone
+# hängt (schon bei einer Datei, getestet 12/2026). Daher:
+#   1. rclone copy  — lädt Neues hoch, löscht nie
+#   2. rclone lsf   — was liegt bei Filen?
+#   3. filen rm -p  — löscht endgültig, aber NUR Dateien, deren Name zum Muster
+#                     passt (fremde Dateien bleiben), und nur nach der Regel:
+#      age:     Pupils — .json (Klartext) immer; .7z, wenn der Zeitstempel im
+#               Namen älter als die Frist ist. Unabhängig vom lokalen Ordner:
+#               nach einer HA-Wiederherstellung ist /data/backups leer, die
+#               Historie bei Filen muss dann erhalten bleiben.
+#      missing: HA — was lokal fehlt (Namen tragen kein verlässliches Datum),
+#               aber nur, wenn danach bei Filen mindestens eine Sicherung bleibt.
+mirror_to_filen() {   # $1 Bezeichnung, $2 lokaler Ordner, $3 Filen-Ordner, $4 Zeitlimit, $5 Namensmuster (ERE), $6 age|missing
+  local label="$1" src="$2" dst="$3" limit="$4" pattern="$5" mode="$6" rc=0
+  echo "${label}: startet → ${dst} ($(date -u +%H:%M:%SZ), Zeitlimit ${limit})"
+  heartbeat_start
+  filen_run "${limit}" rclone copy "${src}/" "filen:${dst}" \
+    --log-level INFO --stats 1m --stats-one-line || rc=$?
+  heartbeat_stop
+  if [[ "${rc}" -ne 0 ]]; then
+    filen_error "${label}" "${rc}" "${limit}"
+    return 1
+  fi
+
+  local listing="${WORK}/filen-list.txt"
+  filen_run 5m rclone lsf --files-only "filen:${dst}" > "${listing}" || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    filen_error "${label}: Dateiliste von Filen" "${rc}" "5m"
+    return 1
+  fi
+
+  # Welche Dateien bei Filen sollen weg?
+  local name stamp cutoff keep=0
+  local -a doomed=()
+  cutoff=$(date -u -d "-$((RETENTION_DAYS - 1)) days" +%Y%m%dT%H%M%SZ)
+  while IFS= read -r name; do
+    [[ "${name}" =~ ^${pattern}$ ]] || continue     # fremde Datei oder Ausgabezeile der CLI
+    if [[ "${mode}" == "age" ]]; then
+      stamp="${name#pupils-}"; stamp="${stamp%%.*}"
+      if [[ "${name}" == *.json || "${stamp}" < "${cutoff}" ]]; then
+        doomed+=("${name}")
+      else
+        keep=$((keep + 1))
+      fi
+    else
+      if [[ -e "${src}/${name}" ]]; then keep=$((keep + 1)); else doomed+=("${name}"); fi
+    fi
+  done < "${listing}"
+
+  # Sicherungen gegen das Leerräumen. Zuerst (immer, auch ohne Kandidaten):
+  # liegt das neue Archiv wirklich bei Filen? Zugleich die tägliche Bestätigung.
+  if [[ "${mode}" == "age" ]] && ! grep -qxF "$(basename "${ARCHIVE}")" "${listing}"; then
+    echo "FEHLER: ${label}: Das neue Archiv fehlt in der Filen-Liste — zur Sicherheit nichts gelöscht."
+    return 1
+  fi
+  if [[ "${#doomed[@]}" -gt 0 && "${keep}" -eq 0 ]]; then
+    echo "WARNUNG: ${label}: Bei Filen bliebe keine Sicherung übrig — nichts gelöscht (${#doomed[@]} Kandidat(en))."
+    doomed=()
+  fi
+
+  local deleted=0 failed=0
+  for name in "${doomed[@]}"; do
+    rc=0
+    filen_run 2m rm --permanent "${dst}/${name}" > /dev/null || rc=$?
+    if [[ "${rc}" -eq 0 ]]; then
+      echo "Bei Filen gelöscht: ${name}"
+      deleted=$((deleted + 1))
+    else
+      failed=$((failed + 1))
+      filen_error "Löschen von ${name} bei Filen" "${rc}" "2m"
+      if [[ "${rc}" -eq 124 || "${rc}" -eq 137 ]]; then
+        echo "Weitere Löschungen übersprungen (Filen antwortet nicht)."
+        break
+      fi
+    fi
+  done
+
+  if [[ "${failed}" -gt 0 ]]; then
+    echo "FEHLER: ${label}: ${failed} alte Datei(en) bei Filen nicht gelöscht (Upload selbst OK, nächster Lauf versucht es erneut)"
+    return 1
+  fi
+  echo "${label}: OK → ${dst} (${deleted} alte Datei(en) bei Filen gelöscht, ${keep} bleiben)"
+}
+
+mirror_to_filen "Upload" "${BACKUP_DIR}" "${FILEN_REMOTE_DIR}" "${FILEN_TIMEOUT}" \
+  'pupils-[0-9]{8}T[0-9]{6}Z\.(7z|json)' age || exit 1
 
 # --- 10. HA-Sicherungen spiegeln (HA verschlüsselt selbst) ---
 if [[ "${MIRROR_HA_BACKUPS}" == "true" ]]; then
@@ -260,14 +340,8 @@ if [[ "${MIRROR_HA_BACKUPS}" == "true" ]]; then
     echo "FEHLER: ${HA_BACKUP_DIR} ist nicht vorhanden — HA-Sicherungen nicht gespiegelt"
     exit 1
   fi
-  echo "HA-Sicherungen: starten → ${FILEN_HA_REMOTE_DIR} ($(date -u +%H:%M:%SZ), Zeitlimit ${FILEN_HA_TIMEOUT})"
-  HA_OUT=0
-  filen_sync "${HA_BACKUP_DIR}/" "filen:${FILEN_HA_REMOTE_DIR}" "${FILEN_HA_TIMEOUT}" || HA_OUT=$?
-  if [[ "${HA_OUT}" -ne 0 ]]; then
-    filen_error "HA-Sicherungen spiegeln" "${HA_OUT}" "${FILEN_HA_TIMEOUT}"
-    exit 1
-  fi
-  echo "HA-Sicherungen: OK → ${FILEN_HA_REMOTE_DIR}"
+  mirror_to_filen "HA-Sicherungen" "${HA_BACKUP_DIR}" "${FILEN_HA_REMOTE_DIR}" "${FILEN_HA_TIMEOUT}" \
+    '[A-Za-z0-9._-]+\.tar' missing || exit 1
 fi
 
 echo "=== Backup Ende: OK ($(date -u +%H:%M:%SZ)) ==="

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.5 — 2026-12-05
+
+### Backup: Löschen bei Filen repariert
+- Alte Sicherungen werden bei Filen jetzt zuverlässig gelöscht. Bisher blieb der Upload beim Löschen hängen, sogar bei einer einzigen Datei. Die neue Sicherung kam zwar an, aber nichts Altes wurde entfernt und das Backup meldete nach 30 Minuten einen Fehler.
+- Gelöscht wird **endgültig**, nicht in den Filen-Papierkorb. Sicherungen, die laut Dateiname älter als 30 Tage sind, sind damit auch bei Filen weg. Alte unverschlüsselte Sicherungen (`pupils-….json`) werden sofort gelöscht.
+- Jüngere Sicherungen bleiben bei Filen, auch wenn sie lokal fehlen, z. B. nach einer Wiederherstellung des Add-ons. Andere Dateien im Filen-Ordner bleiben unangetastet.
+- Bei den gespiegelten HA-Sicherungen bleibt bei Filen immer mindestens eine erhalten.
+- Liegen bei Filen noch viele alte unverschlüsselte Sicherungen, dauert das **erste Backup nach dem Update deutlich länger** (etwa 10–20 Minuten). Das ist kein Hänger. Bricht „Backup jetzt starten" vorher ab, erscheint das Ergebnis unter „Letztes Backup", sobald es fertig ist. Was nicht gelöscht werden konnte, holt die nächste Nacht nach.
+- Das Protokoll nennt jede bei Filen gelöschte Datei.
+
 ## v1.4.4 — 2026-12-05
 
 ### Backup: ausführlicheres Protokoll
